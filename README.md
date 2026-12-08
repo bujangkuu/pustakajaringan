@@ -32,11 +32,6 @@ npm start
 
 Buka browser di `http://localhost:3000`.
 
-### Akun Admin Default (Seed Awal)
-- **URL Admin:** `http://localhost:3000/admin`
-- **Email:** `admin@arsipbawahtanah.org`
-- **Password:** `Arsip2026!`
-- *(Anda dapat langsung mengaktifkan 2FA TOTP melalui tab **Keamanan & 2FA** di dalam Dashboard Admin.)*
 
 ## Variabel Lingkungan (Opsional)
 
