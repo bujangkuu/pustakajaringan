@@ -66,4 +66,3 @@ node server.js
 Lalu buka:
 
 Website Pembaca: http://localhost:3000
-Admin CMS: http://localhost:3000/admin (admin@arsipbawahtanah.org / Arsip2026!)
