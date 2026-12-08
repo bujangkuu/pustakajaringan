@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/jpeg" href="/assets/logo-pustaka-jaringan-dark.jpg">
+  <!--SEO_META-->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;0,9..144,700;1,9..144,400&family=Oswald:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/styles.css">
+  <script>
+    // Default to authentic newsprint light mode unless user explicitly chose dark
+    (function () {
+      try {
+        var saved = localStorage.getItem('abt_theme');
+        if (saved === 'light' || saved === 'dark') {
+          document.documentElement.setAttribute('data-theme', saved);
+        } else {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div class="scroll-progress-bar" id="scroll-progress-bar" aria-hidden="true"></div>
+  <a href="#main-content" class="skip-link">Lewati ke konten utama</a>
+
+  <header class="topbar" id="topbar" role="banner">
+    <div class="topbar-inner container">
+      <a href="/" class="brand" data-link aria-label="Pustaka Jaringan Beranda">
+        <span class="brand-mark has-logo" aria-hidden="true">
+          <img class="brand-img-light" src="/assets/logo-pustaka-jaringan.jpg" alt="Logo Pustaka Jaringan">
+          <img class="brand-img-dark" src="/assets/logo-pustaka-jaringan-dark.jpg" alt="Logo Pustaka Jaringan">
+        </span>
+        <span class="brand-text">
+          <strong>Pustaka Jaringan</strong>
+          <small data-i18n="brandTagline">Arsip Digital Jejaring Perpustakaan Jalanan</small>
+        </span>
+      </a>
+
+      <form class="topbar-search" id="global-search-form" role="search" aria-label="Cari buku dan film">
+        <span class="search-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </span>
+        <input
+          type="search"
+          id="global-search-input"
+          name="q"
+          maxlength="120"
+          autocomplete="off"
+          placeholder="Cari buku, film, penulis, atau sutradara..."
+          data-i18n-placeholder="searchPlaceholder"
+          aria-label="Cari buku, film, penulis, atau sutradara"
+        >
+        <button type="submit" class="sr-only">Cari</button>
+      </form>
+
+      <nav class="topbar-nav" aria-label="Navigasi utama">
+        <a href="/" data-link data-nav="home" data-i18n="navBooks">Buku</a>
+        <a href="/film" data-link data-nav="films" data-i18n="navFilms">Film</a>
+        <a href="/koleksi" data-link data-nav="collections" data-i18n="navCollections">Koleksi</a>
+        <a href="/kolektif" data-link data-nav="collectives" data-i18n="navCollectives">Kolektif</a>
+        <a href="/about" data-link data-nav="about" data-i18n="navAbout">Tentang</a>
+        <a href="/pustaka" data-link data-nav="library" data-i18n="navLibrary">Pustaka Saya</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn lang-btn" id="lang-toggle" title="Ubah bahasa / Switch language" aria-label="Ubah bahasa">ID</button>
+        <button type="button" class="icon-btn" id="theme-toggle" title="Mode Malam / Terang" aria-label="Ubah mode tampilan">
+          <svg id="theme-icon-sun" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v2.5"/><path d="M12 19.5V22"/><path d="m4.93 4.93 1.77 1.77"/><path d="m17.3 17.3 1.77 1.77"/><path d="M2 12h2.5"/><path d="M19.5 12H22"/><path d="m6.7 17.3-1.77 1.77"/><path d="m19.07 4.93-1.77 1.77"/></svg>
+          <svg id="theme-icon-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6.5 6.5 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="currentColor"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="main-content" tabindex="-1"></main>
+
+  <footer class="site-footer" id="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <div class="footer-brand">Pustaka Jaringan</div>
+        <p class="footer-desc" data-i18n="footerDesc">
+          Ruang arsip digital bersama dari jejaring perpustakaan jalanan untuk koleksi e-book, zine, dan film dokumenter/independen. Terbuka tanpa akun wajib.
+        </p>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-link data-i18n="navBooks">Buku</a>
+        <a href="/film" data-link data-i18n="navFilms">Film</a>
+        <a href="/koleksi" data-link data-i18n="navCollections">Koleksi</a>
+        <a href="/kolektif" data-link data-i18n="navCollectives">Kolektif</a>
+        <a href="/about" data-link data-i18n="navAbout">Tentang</a>
+        <a href="/pustaka" data-link data-i18n="navLibrary">Pustaka Saya</a>
+        <a href="/admin/login" data-link data-i18n="navAdmin">Portal Pengelola</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Mobile Bottom Navigation Bar (BRD Section 6 + Film) -->
+  <nav class="bottom-nav" id="bottom-nav" aria-label="Navigasi seluler">
+    <a href="/" data-link data-nav="home">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+      <span data-i18n="navBooks">Buku</span>
+    </a>
+    <a href="/film" data-link data-nav="films">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor"/></svg>
+      <span data-i18n="navFilms">Film</span>
+    </a>
+    <a href="/cari" data-link data-nav="search">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <span data-i18n="navSearch">Cari</span>
+    </a>
+    <a href="/pustaka" data-link data-nav="library">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
+      <span data-i18n="navLibrary">Pustaka Saya</span>
+    </a>
+  </nav>
+
+  <!-- Share Modal -->
+  <div class="modal-backdrop hidden" id="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="share-modal-title" data-i18n="shareTitle">Bagikan Buku</h2>
+        <button type="button" class="icon-btn" id="share-modal-close" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body" id="share-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- GSAP & ScrollTrigger (bundled locally) -->
+  <script src="/vendor/gsap/gsap.min.js"></script>
+  <script src="/vendor/gsap/ScrollTrigger.min.js"></script>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

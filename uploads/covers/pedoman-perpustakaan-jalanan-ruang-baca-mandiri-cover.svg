@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 600" width="420" height="600">
+  <rect width="420" height="600" fill="#141416"/>
+  <rect x="20" y="20" width="380" height="560" fill="none" stroke="#8E8A82" stroke-opacity="0.35" stroke-width="1"/>
+  <rect x="20" y="20" width="8" height="560" fill="#C93B2B"/>
+  <line x1="40" y1="88" x2="380" y2="88" stroke="#8E8A82" stroke-opacity="0.3" stroke-width="1"/>
+  <text x="40" y="64" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" letter-spacing="2" fill="#8E8A82">ABT-2024-001</text>
+  <text x="380" y="64" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#C93B2B">2024</text>
+
+  <text x="40" y="138" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" letter-spacing="2.2" fill="#C93B2B">PANDUAN ORGANISASI</text>
+
+  <text x="40" y="204" font-family="Georgia, 'Times New Roman', serif" font-size="34" font-weight="700" fill="#F4F1EA">
+    <tspan x="40" dy="0">Pedoman</tspan><tspan x="40" dy="44">Perpustakaan</tspan><tspan x="40" dy="44">Jalanan &amp; Ruang</tspan><tspan x="40" dy="44">Baca Mandiri</tspan>
+  </text>
+
+  <line x1="40" y1="448" x2="120" y2="448" stroke="#C93B2B" stroke-width="3"/>
+  <text x="40" y="484" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="500" fill="#F4F1EA">Kolektif Lapak Baca Selatan</text>
+  <text x="40" y="544" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" letter-spacing="2" fill="#8E8A82">ARSIP BAWAH TANAH</text>
+  <circle cx="364" cy="540" r="14" fill="none" stroke="#8E8A82" stroke-opacity="0.4" stroke-width="1.2"/>
+  <circle cx="364" cy="540" r="4" fill="#C93B2B"/>
+</svg>

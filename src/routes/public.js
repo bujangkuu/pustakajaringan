@@ -1,0 +1,904 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import { db, getSetting } from '../db.js';
+import { ROOT_DIR, CONFIG } from '../config.js';
+import { createAnonymousVisitorHash, getSession } from '../auth.js';
+
+const router = express.Router();
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildSafeSnippet(text, query) {
+  const source = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!source) return '';
+  const terms = String(query || '')
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+  if (terms.length === 0) return escapeHtml(source.slice(0, 180));
+
+  const lower = source.toLowerCase();
+  let matchIdx = -1;
+  for (const t of terms) {
+    const idx = lower.indexOf(t.toLowerCase());
+    if (idx !== -1 && (matchIdx === -1 || idx < matchIdx)) {
+      matchIdx = idx;
+    }
+  }
+
+  const start = matchIdx === -1 ? 0 : Math.max(0, matchIdx - 70);
+  const end = Math.min(source.length, start + 210);
+  let slice = source.slice(start, end);
+  if (start > 0) slice = '…' + slice;
+  if (end < source.length) slice = slice + '…';
+
+  let safe = escapeHtml(slice);
+  for (const t of terms) {
+    const escapedTerm = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(${escapedTerm})`, 'gi');
+    safe = safe.replace(re, '<mark>$1</mark>');
+  }
+  return safe;
+}
+
+function toFtsQuery(raw) {
+  const tokens = String(raw || '')
+    .trim()
+    .replace(/["'*()[\]{}:^~]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 8);
+  if (tokens.length === 0) return '';
+  return tokens.map((t) => `"${t}"*`).join(' AND ');
+}
+
+function safeJson(raw, fallback) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+// GET /api/branding (Public Website Header, Footer & Branding Settings)
+router.get('/branding', (_req, res) => {
+  res.json({
+    site_name: getSetting('site_name', 'Pustaka Jaringan'),
+    site_tagline: getSetting('site_tagline', 'Arsip Digital Jejaring Perpustakaan Jalanan'),
+    site_logo: getSetting('site_logo', '/assets/logo-pustaka-jaringan.jpg') || '/assets/logo-pustaka-jaringan.jpg',
+    hero_banner: getSetting('hero_banner', '/assets/logo-pustaka-jaringan.jpg') || '/assets/logo-pustaka-jaringan.jpg',
+    accent_color: getSetting('accent_color', ''),
+    header_announcement: getSetting('header_announcement', ''),
+    header_show_search: getSetting('header_show_search', '1') !== '0',
+    header_nav: safeJson(
+      getSetting('header_nav_json', '["home","films","collections","collectives","about","library"]'),
+      ['home', 'films', 'collections', 'collectives', 'about', 'library']
+    ),
+    footer_brand: getSetting('footer_brand', getSetting('site_name', 'Pustaka Jaringan')),
+    footer_desc: getSetting(
+      'footer_desc',
+      'Arsip digital terbuka yang dikelola bersama oleh perpustakaan jalanan, taman baca, dan kolektif independen. Tanpa akun wajib, tanpa pelacakan pribadi.'
+    ),
+    footer_desc_en: getSetting(
+      'footer_desc_en',
+      'Open-access digital archive maintained by street libraries, reading rooms, and independent collectives. No mandatory accounts, no personal tracking.'
+    ),
+    footer_copyright: getSetting('footer_copyright', ''),
+    footer_links: safeJson(getSetting('footer_links_json', '[]'), []),
+    hero_eyebrow: getSetting('hero_eyebrow', 'ARSIP TERBUKA • TANPA BATAS KOMERSIAL'),
+    hero_title: getSetting('hero_title', 'Ruang baca kolektif untuk literatur yang tak boleh hilang.'),
+    hero_lead: getSetting(
+      'hero_lead',
+      'Jelajahi, baca daring, dengarkan, dan unduh buku, zine, serta dokumentasi lapangan dari perpustakaan jalanan dan kolektif arsip.'
+    ),
+    film_hero_title: getSetting('film_hero_title', 'Katalog Film Pustaka Jaringan'),
+    film_hero_lead: getSetting(
+      'film_hero_lead',
+      'Tonton dokumenter lapangan, film independen, rekaman diskusi, dan arsip sejarah audio-visual dari kolektif tanpa perlu login.'
+    ),
+    seo_description: getSetting(
+      'seo_description',
+      'Pustaka Jaringan — Ruang arsip digital bersama dari jejaring perpustakaan jalanan untuk koleksi e-book, zine, dan film dokumenter/independen secara terbuka.'
+    ),
+    contact_email: getSetting('contact_email', process.env.CONTACT_EMAIL || 'redaksi@pustakajaringan.id'),
+    about_eyebrow: getSetting('about_eyebrow', 'TENTANG PLATFORM • OPEN ACCESS'),
+    about_title: getSetting('about_title', 'Tentang Pustaka Jaringan'),
+    about_lead: getSetting(
+      'about_lead',
+      'Ruang arsip digital bersama yang dikelola oleh jejaring teman-teman perpustakaan jalanan dan pegiat literasi untuk merawat bacaan dan sinema independen secara terbuka.'
+    ),
+    about_body: getSetting(
+      'about_body',
+      'Pustaka Jaringan adalah inisiatif arsip digital kolaboratif yang lahir dan dikelola bersama oleh jejaring teman-teman perpustakaan jalanan, taman baca swadaya, serta pegiat literasi lintas kota. Platform ini hadir untuk menghubungkan rak-rak buku jalanan, zine fotokopian, catatan lapangan, dan dokumentasi audio-visual agar tidak hilang ditelan waktu maupun terbatasi oleh sekat ruang geografis.\n\nTujuan utama kami adalah menyediakan akses terbuka (open access) bagi siapa saja—tanpa akun wajib dan tanpa pagar komersial—untuk membaca berbagai koleksi buku, zine, dan arsip dalam pembaca 3D Flipbook responsif, serta menonton film dokumenter dan sinema independen. Di saat yang sama, platform ini menjadi wadah pendokumentasian kolektif tempat setiap komunitas dapat menerbitkan dan merawat koleksinya secara mandiri.'
+    ),
+    about_copyright_title: getSetting('about_copyright_title', 'Hak Cipta & Koreksi'),
+    about_copyright_box: getSetting(
+      'about_copyright_box',
+      'Kami menyadari bahwa kekeliruan terkait status lisensi maupun hak cipta bisa saja terjadi pada konten yang termuat di situs kami. Jika Anda menemukan hal tersebut, kami sangat terbuka dan berkomitmen penuh untuk segera menangani setiap laporan yang kami terima.'
+    ),
+    about_colophon_title: getSetting('about_colophon_title', 'Pustaka Jaringan — ruang arsip digital bersama non-komersial.'),
+    about_colophon_text: getSetting(
+      'about_colophon_text',
+      'Hak cipta (termasuk hak moral) atas pengelolaan, penyuntingan, tata letak, hasil digitalisasi, dan desain situs ini, kecuali dinyatakan sebaliknya, kami tiadakan. Semua publikasi yang ditampilkan di sini tetap menjadi milik pencipta, penerbit, dan kontributor masing-masing. Jika terdapat kekeliruan atau keberatan mengenai hak atas karya, hubungi kami di'
+    ),
+    home_featured_enabled: getSetting('home_featured_enabled', '1') !== '0',
+    home_featured_title: getSetting('home_featured_title', 'Buku Pilihan & Terpopuler'),
+    home_featured_mode: getSetting('home_featured_mode', 'hybrid'),
+    home_featured_limit: Number(getSetting('home_featured_limit', '8')) || 8,
+    home_featured_book_ids: safeJson(getSetting('home_featured_book_ids', '[]'), []),
+    home_films_enabled: getSetting('home_films_enabled', '1') !== '0',
+    home_films_title: getSetting('home_films_title', 'Film Pilihan & Terpopuler'),
+    home_films_mode: getSetting('home_films_mode', 'popular'),
+    home_films_limit: Number(getSetting('home_films_limit', '4')) || 4,
+    home_featured_film_ids: safeJson(getSetting('home_featured_film_ids', '[]'), []),
+    home_default_sort: getSetting('home_default_sort', 'newest'),
+  });
+});
+
+// GET /api/home-showcase (Curated / Popular Books & Films shelves for Homepage)
+router.get('/home-showcase', (_req, res) => {
+  const featuredEnabled = getSetting('home_featured_enabled', '1') !== '0';
+  const featuredTitle = getSetting('home_featured_title', 'Buku Pilihan & Terpopuler');
+  const featuredMode = getSetting('home_featured_mode', 'hybrid'); // hybrid | curated | popular
+  const featuredLimit = Math.min(16, Math.max(4, Number(getSetting('home_featured_limit', '8')) || 8));
+  const curatedBookIds = safeJson(getSetting('home_featured_book_ids', '[]'), [])
+    .map(Number)
+    .filter((n) => !Number.isNaN(n) && n > 0);
+
+  let featuredBooks = [];
+  if (featuredEnabled) {
+    const bookSelect = `
+      SELECT b.id, b.slug, b.title, b.author, b.year, b.language, b.cover_path,
+             b.file_type, b.page_count, b.views, b.readers, b.downloads, b.shares,
+             b.source_collective, b.uploaded_by, b.created_at,
+             c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+      FROM books b
+      LEFT JOIN categories c ON c.id = b.category_id
+      WHERE b.status = 'publik'
+    `;
+
+    const picked = [];
+    const seenIds = new Set();
+
+    if ((featuredMode === 'curated' || featuredMode === 'hybrid') && curatedBookIds.length > 0) {
+      const placeholders = curatedBookIds.map(() => '?').join(',');
+      const rows = db.prepare(`${bookSelect} AND b.id IN (${placeholders})`).all(...curatedBookIds);
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const id of curatedBookIds) {
+        if (picked.length >= featuredLimit) break;
+        const row = byId.get(id);
+        if (row && !seenIds.has(row.id)) {
+          picked.push({ ...row, is_curated: true });
+          seenIds.add(row.id);
+        }
+      }
+    }
+
+    if (featuredMode === 'popular' || featuredMode === 'hybrid' || (featuredMode === 'curated' && picked.length === 0)) {
+      const remaining = featuredLimit - picked.length;
+      if (remaining > 0) {
+        const popRows = db.prepare(`${bookSelect} ORDER BY b.views DESC, b.readers DESC, b.id DESC LIMIT ?`).all(featuredLimit + picked.length);
+        for (const row of popRows) {
+          if (picked.length >= featuredLimit) break;
+          if (!seenIds.has(row.id)) {
+            picked.push({ ...row, is_curated: false });
+            seenIds.add(row.id);
+          }
+        }
+      }
+    }
+    featuredBooks = picked;
+  }
+
+  const filmsEnabled = getSetting('home_films_enabled', '1') !== '0';
+  const filmsTitle = getSetting('home_films_title', 'Film Pilihan & Terpopuler');
+  const filmsMode = getSetting('home_films_mode', 'popular'); // popular | newest | curated | hybrid
+  const filmsLimit = Math.min(12, Math.max(2, Number(getSetting('home_films_limit', '4')) || 4));
+  const curatedFilmIds = safeJson(getSetting('home_featured_film_ids', '[]'), [])
+    .map(Number)
+    .filter((n) => !Number.isNaN(n) && n > 0);
+
+  let featuredFilms = [];
+  if (filmsEnabled) {
+    const filmSelect = `
+      SELECT f.*, c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+      FROM films f
+      LEFT JOIN categories c ON c.id = f.category_id
+      WHERE f.status = 'publik'
+    `;
+    const pickedFilms = [];
+    const seenFilmIds = new Set();
+
+    if ((filmsMode === 'curated' || filmsMode === 'hybrid') && curatedFilmIds.length > 0) {
+      const placeholders = curatedFilmIds.map(() => '?').join(',');
+      const rows = db.prepare(`${filmSelect} AND f.id IN (${placeholders})`).all(...curatedFilmIds);
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const id of curatedFilmIds) {
+        if (pickedFilms.length >= filmsLimit) break;
+        const row = byId.get(id);
+        if (row && !seenFilmIds.has(row.id)) {
+          pickedFilms.push({ ...row, is_curated: true });
+          seenFilmIds.add(row.id);
+        }
+      }
+    }
+
+    if (pickedFilms.length < filmsLimit) {
+      const orderSql = filmsMode === 'newest' ? 'f.created_at DESC, f.id DESC' : 'f.views DESC, f.id DESC';
+      const rows = db.prepare(`${filmSelect} ORDER BY ${orderSql} LIMIT ?`).all(filmsLimit + pickedFilms.length);
+      for (const row of rows) {
+        if (pickedFilms.length >= filmsLimit) break;
+        if (!seenFilmIds.has(row.id)) {
+          pickedFilms.push({ ...row, is_curated: false });
+          seenFilmIds.add(row.id);
+        }
+      }
+    }
+    featuredFilms = pickedFilms;
+  }
+
+  res.json({
+    books_shelf: {
+      enabled: featuredEnabled,
+      title: featuredTitle,
+      mode: featuredMode,
+      limit: featuredLimit,
+      items: featuredBooks,
+    },
+    films_shelf: {
+      enabled: filmsEnabled,
+      title: filmsTitle,
+      mode: filmsMode,
+      limit: filmsLimit,
+      items: featuredFilms,
+    },
+    default_sort: getSetting('home_default_sort', 'newest'),
+  });
+});
+
+// POST /api/reports/copyright (Public copyright correction / takedown request form)
+router.post('/reports/copyright', (req, res) => {
+  const reporterName = String(req.body?.reporter_name || '').trim();
+  const reporterEmail = String(req.body?.reporter_email || '').trim();
+  const contentTitle = String(req.body?.content_title || '').trim();
+  const contentUrl = String(req.body?.content_url || '').trim();
+  const reason = String(req.body?.reason || '').trim();
+
+  if (!reporterName || !reporterEmail || !contentTitle || !reason) {
+    return res.status(400).json({ error: 'Nama pelapor, email, judul konten, dan keterangan laporan wajib diisi.' });
+  }
+
+  db.prepare(`
+    INSERT INTO copyright_reports (reporter_name, reporter_email, content_url, content_title, reason)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(reporterName.slice(0, 120), reporterEmail.slice(0, 160), contentUrl.slice(0, 300), contentTitle.slice(0, 200), reason.slice(0, 2000));
+
+  res.status(201).json({
+    ok: true,
+    message: 'Terima kasih. Laporan koreksi hak cipta Anda telah kami terima dan akan segera ditindaklanjuti oleh tim redaksi Pustaka Jaringan.',
+  });
+});
+
+// GET /api/collectives (Public directory of Master & Child collectives — no private info exposed)
+router.get('/collectives', (_req, res) => {
+  const rows = db.prepare(`
+    WITH all_names AS (
+      SELECT name FROM admins WHERE is_active = 1
+      UNION
+      SELECT uploaded_by AS name FROM books WHERE status = 'publik' AND uploaded_by != ''
+      UNION
+      SELECT uploaded_by AS name FROM films WHERE status = 'publik' AND uploaded_by != ''
+    )
+    SELECT
+      n.name,
+      COALESCE((SELECT a.avatar_path FROM admins a WHERE a.name = n.name LIMIT 1), '') AS avatar_path,
+      COALESCE((SELECT a.bio FROM admins a WHERE a.name = n.name LIMIT 1), '') AS bio,
+      COALESCE((SELECT a.role FROM admins a WHERE a.name = n.name LIMIT 1), 'child') AS role,
+      (SELECT COUNT(*) FROM books b WHERE b.status = 'publik' AND b.uploaded_by = n.name) AS book_count,
+      (SELECT COUNT(*) FROM films f WHERE f.status = 'publik' AND f.uploaded_by = n.name) AS film_count,
+      (SELECT COALESCE(SUM(views), 0) FROM books b WHERE b.status = 'publik' AND b.uploaded_by = n.name) +
+      (SELECT COALESCE(SUM(views), 0) FROM films f WHERE f.status = 'publik' AND f.uploaded_by = n.name) AS total_views
+    FROM all_names n
+    WHERE n.name IS NOT NULL AND TRIM(n.name) != ''
+    ORDER BY
+      CASE WHEN role = 'master' THEN 0 ELSE 1 END ASC,
+      total_views DESC,
+      (book_count + film_count) DESC,
+      LOWER(n.name) ASC
+  `).all();
+
+  const collectives = rows.map((r) => ({
+    ...r,
+    total_items: Number(r.book_count || 0) + Number(r.film_count || 0),
+  }));
+
+  res.json({ collectives });
+});
+
+// GET /api/collectives/:name (All public Books & Films published by a specific collective)
+router.get('/collectives/:name', (req, res) => {
+  const name = decodeURIComponent(String(req.params.name || '')).trim();
+  if (!name) return res.status(400).json({ error: 'Nama kolektif tidak valid.' });
+
+  const adminInfo = db
+    .prepare('SELECT name, avatar_path, bio, role FROM admins WHERE LOWER(name) = LOWER(?) LIMIT 1')
+    .get(name);
+  const canonicalName = adminInfo?.name || name;
+
+  const books = db.prepare(`
+    SELECT
+      b.id, b.slug, b.title, b.author, b.year, b.language, b.description,
+      b.cover_path, b.file_type, b.page_count, b.views, b.readers, b.uploaded_by, b.created_at,
+      c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+    FROM books b
+    LEFT JOIN categories c ON c.id = b.category_id
+    WHERE b.status = 'publik' AND LOWER(b.uploaded_by) = LOWER(?)
+    ORDER BY b.created_at DESC, b.id DESC
+  `).all(canonicalName);
+
+  const films = db.prepare(`
+    SELECT
+      f.id, f.slug, f.title, f.director, f.year, f.duration_minutes, f.country,
+      f.poster_path, f.youtube_id, f.views, f.uploaded_by, f.created_at,
+      c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+    FROM films f
+    LEFT JOIN categories c ON c.id = f.category_id
+    WHERE f.status = 'publik' AND LOWER(f.uploaded_by) = LOWER(?)
+    ORDER BY f.created_at DESC, f.id DESC
+  `).all(canonicalName);
+
+  if (!adminInfo && books.length === 0 && films.length === 0) {
+    return res.status(404).json({ error: 'Kolektif tidak ditemukan.' });
+  }
+
+  const totalViews =
+    books.reduce((sum, b) => sum + Number(b.views || 0), 0) +
+    films.reduce((sum, f) => sum + Number(f.views || 0), 0);
+
+  res.json({
+    collective: {
+      name: canonicalName,
+      avatar_path: adminInfo?.avatar_path || '',
+      bio: adminInfo?.bio || '',
+      role: adminInfo?.role || 'child',
+      book_count: books.length,
+      film_count: films.length,
+      total_items: books.length + films.length,
+      total_views: totalViews,
+    },
+    books,
+    films,
+  });
+});
+
+// GET /api/stats/summary
+router.get('/stats/summary', (_req, res) => {
+  const summary = db.prepare(`
+    SELECT
+      COUNT(*) AS total_books,
+      COALESCE(SUM(views), 0) AS total_views,
+      COALESCE(SUM(readers), 0) AS total_readers,
+      COALESCE(SUM(downloads), 0) AS total_downloads,
+      COALESCE(SUM(shares), 0) AS total_shares
+    FROM books
+    WHERE status = 'publik'
+  `).get();
+
+  const filmSummary = db.prepare(`
+    SELECT
+      COUNT(*) AS total_films,
+      COALESCE(SUM(views), 0) AS total_film_views
+    FROM films
+    WHERE status = 'publik'
+  `).get();
+
+  const catCount = db.prepare('SELECT COUNT(*) AS cnt FROM categories').get().cnt;
+  const collectives = db.prepare(`
+    SELECT COUNT(DISTINCT name) AS cnt FROM (
+      SELECT uploaded_by AS name FROM books WHERE status = 'publik' AND uploaded_by != ''
+      UNION
+      SELECT uploaded_by AS name FROM films WHERE status = 'publik' AND uploaded_by != ''
+    )
+  `).get().cnt;
+
+  res.json({
+    ...summary,
+    ...filmSummary,
+    total_categories: catCount,
+    active_collectives: collectives,
+  });
+});
+
+// GET /api/categories (?type=book|film)
+router.get('/categories', (req, res) => {
+  const type = String(req.query.type || '').trim();
+  const whereType = ['book', 'film'].includes(type) ? `WHERE c.type = ?` : '';
+  const params = ['book', 'film'].includes(type) ? [type] : [];
+
+  const categories = db.prepare(`
+    SELECT c.*,
+      (SELECT COUNT(*) FROM books b WHERE b.category_id = c.id AND b.status = 'publik') AS book_count,
+      (SELECT COUNT(*) FROM films f WHERE f.category_id = c.id AND f.status = 'publik') AS film_count
+    FROM categories c
+    ${whereType}
+    ORDER BY c.type ASC, c.sort_order ASC, c.name ASC
+  `).all(...params);
+
+  res.json({ categories });
+});
+
+// ==========================================
+// BOOKS PUBLIC API
+// ==========================================
+
+router.get('/books', (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const category = String(req.query.category || '').trim();
+  const year = req.query.year ? Number(req.query.year) : null;
+  const language = String(req.query.language || '').trim().toLowerCase();
+  const contributor = String(req.query.contributor || '').trim();
+  const sort = String(req.query.sort || 'newest');
+  const page = Math.max(1, Number(req.query.page || 1));
+  const limit = Math.min(48, Math.max(1, Number(req.query.limit || 12)));
+  const offset = (page - 1) * limit;
+
+  const conditions = [`b.status = 'publik'`];
+  const params = [];
+
+  if (category) {
+    if (/^\d+$/.test(category)) {
+      conditions.push('b.category_id = ?');
+      params.push(Number(category));
+    } else {
+      conditions.push('c.slug = ?');
+      params.push(category);
+    }
+  }
+  if (year && !Number.isNaN(year)) {
+    conditions.push('b.year = ?');
+    params.push(year);
+  }
+  if (language) {
+    conditions.push('LOWER(b.language) = ?');
+    params.push(language);
+  }
+  if (contributor) {
+    conditions.push('(b.uploaded_by = ? OR b.source_collective = ?)');
+    params.push(contributor, contributor);
+  }
+
+  const starredBookIds = safeJson(getSetting('home_featured_book_ids', '[]'), [])
+    .map(Number)
+    .filter((n) => Number.isInteger(n) && n > 0);
+  const starredBookSet = new Set(starredBookIds);
+  const bookStarOrder =
+    starredBookIds.length > 0
+      ? `CASE b.id ${starredBookIds.map((id, idx) => `WHEN ${id} THEN ${idx}`).join(' ')} ELSE 999999 END ASC, `
+      : '';
+
+  let orderBy = `${bookStarOrder}b.created_at DESC, b.id DESC`;
+  if (sort === 'popular') orderBy = `${bookStarOrder}b.views DESC, b.readers DESC, b.id DESC`;
+  else if (sort === 'alpha') orderBy = `${bookStarOrder}LOWER(b.title) ASC`;
+
+  let rows = [];
+  let total = 0;
+
+  if (q) {
+    const ftsQuery = toFtsQuery(q);
+    let usedFts = false;
+    if (ftsQuery) {
+      try {
+        const whereSql = conditions.join(' AND ');
+        total = db.prepare(`
+          SELECT COUNT(*) AS cnt
+          FROM books_fts f
+          JOIN books b ON b.id = f.rowid
+          LEFT JOIN categories c ON c.id = b.category_id
+          WHERE books_fts MATCH ? AND ${whereSql}
+        `).get(ftsQuery, ...params).cnt;
+
+        if (total > 0) {
+          usedFts = true;
+          const rankOrder = sort === 'newest' ? 'bm25(books_fts), b.created_at DESC' : orderBy;
+          rows = db.prepare(`
+            SELECT
+              b.id, b.slug, b.title, b.author, b.year, b.language, b.description,
+              b.cover_path, b.file_type, b.file_size, b.page_count,
+              b.views, b.readers, b.downloads, b.shares, b.source_collective, b.uploaded_by, b.created_at,
+              b.full_text,
+              c.id AS category_id, c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+            FROM books_fts f
+            JOIN books b ON b.id = f.rowid
+            LEFT JOIN categories c ON c.id = b.category_id
+            WHERE books_fts MATCH ? AND ${whereSql}
+            ORDER BY ${rankOrder}
+            LIMIT ? OFFSET ?
+          `).all(ftsQuery, ...params, limit, offset);
+        }
+      } catch {
+        usedFts = false;
+      }
+    }
+
+    if (!usedFts) {
+      const like = `%${q}%`;
+      const likeWhere = [
+        ...conditions,
+        '(b.title LIKE ? OR b.author LIKE ? OR b.description LIKE ? OR b.full_text LIKE ? OR b.uploaded_by LIKE ?)',
+      ].join(' AND ');
+      const likeParams = [...params, like, like, like, like, like];
+      total = db
+        .prepare(`SELECT COUNT(*) AS cnt FROM books b LEFT JOIN categories c ON c.id = b.category_id WHERE ${likeWhere}`)
+        .get(...likeParams).cnt;
+      rows = db
+        .prepare(`
+          SELECT
+            b.id, b.slug, b.title, b.author, b.year, b.language, b.description,
+            b.cover_path, b.file_type, b.file_size, b.page_count,
+            b.views, b.readers, b.downloads, b.shares, b.source_collective, b.uploaded_by, b.created_at,
+            b.full_text,
+            c.id AS category_id, c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+          FROM books b
+          LEFT JOIN categories c ON c.id = b.category_id
+          WHERE ${likeWhere}
+          ORDER BY ${orderBy}
+          LIMIT ? OFFSET ?
+        `)
+        .all(...likeParams, limit, offset);
+    }
+  } else {
+    const whereSql = conditions.join(' AND ');
+    total = db
+      .prepare(`SELECT COUNT(*) AS cnt FROM books b LEFT JOIN categories c ON c.id = b.category_id WHERE ${whereSql}`)
+      .get(...params).cnt;
+    rows = db
+      .prepare(`
+        SELECT
+          b.id, b.slug, b.title, b.author, b.year, b.language, b.description,
+          b.cover_path, b.file_type, b.file_size, b.page_count,
+          b.views, b.readers, b.downloads, b.shares, b.source_collective, b.uploaded_by, b.created_at,
+          c.id AS category_id, c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+        FROM books b
+        LEFT JOIN categories c ON c.id = b.category_id
+        WHERE ${whereSql}
+        ORDER BY ${orderBy}
+        LIMIT ? OFFSET ?
+      `)
+      .all(...params, limit, offset);
+  }
+
+  const books = rows.map((row) => {
+    let snippetHtml = '';
+    let matchSource = '';
+    if (q) {
+      const qLower = q.toLowerCase();
+      if (row.full_text && row.full_text.toLowerCase().includes(qLower)) {
+        snippetHtml = buildSafeSnippet(row.full_text, q);
+        matchSource = 'content';
+      } else if (row.description && row.description.toLowerCase().includes(qLower)) {
+        snippetHtml = buildSafeSnippet(row.description, q);
+        matchSource = 'description';
+      } else {
+        snippetHtml = buildSafeSnippet(row.full_text || row.description || '', q);
+        matchSource = 'metadata';
+      }
+    }
+    const { full_text, ...cleanBook } = row;
+    return { ...cleanBook, is_starred: starredBookSet.has(row.id), snippetHtml, matchSource };
+  });
+
+  const years = db
+    .prepare(`SELECT DISTINCT year FROM books WHERE status = 'publik' AND year IS NOT NULL ORDER BY year DESC`)
+    .all()
+    .map((r) => r.year);
+  const languages = db
+    .prepare(`SELECT DISTINCT LOWER(language) AS language FROM books WHERE status = 'publik' ORDER BY language ASC`)
+    .all()
+    .map((r) => r.language);
+  const contributors = db
+    .prepare(`SELECT DISTINCT uploaded_by FROM books WHERE status = 'publik' AND uploaded_by != '' ORDER BY uploaded_by ASC`)
+    .all()
+    .map((r) => r.uploaded_by);
+
+  res.json({
+    books,
+    pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    filters: { years, languages, contributors },
+  });
+});
+
+function findBook(slugOrId, allowNonPublic = false) {
+  const isNum = /^\d+$/.test(String(slugOrId));
+  return db
+    .prepare(`
+      SELECT b.*, c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+      FROM books b
+      LEFT JOIN categories c ON c.id = b.category_id
+      WHERE ${isNum ? 'b.id = ?' : 'b.slug = ?'}
+      ${allowNonPublic ? '' : "AND b.status = 'publik'"}
+    `)
+    .get(isNum ? Number(slugOrId) : String(slugOrId));
+}
+
+router.get('/books/:slugOrId', (req, res) => {
+  const session = getSession(req.cookies?.[CONFIG.COOKIE_NAME]);
+  const isAdmin = Boolean(session && !session.pending_2fa);
+  const book = findBook(req.params.slugOrId, isAdmin);
+  if (!book) return res.status(404).json({ error: 'Buku tidak ditemukan.' });
+
+  if (req.query.noTrack !== '1' && book.status === 'publik') {
+    db.prepare('UPDATE books SET views = views + 1 WHERE id = ?').run(book.id);
+    book.views += 1;
+  }
+
+  let pages = [];
+  try {
+    pages = JSON.parse(book.pages_json || '[]');
+  } catch {}
+
+  const related = db.prepare(`
+    SELECT b.id, b.slug, b.title, b.author, b.year, b.language, b.cover_path,
+           b.page_count, b.views, b.readers, b.uploaded_by, c.name AS category_name, c.name_en AS category_name_en
+    FROM books b
+    LEFT JOIN categories c ON c.id = b.category_id
+    WHERE b.status = 'publik' AND b.id != ? AND (b.category_id = ? OR ? IS NULL)
+    ORDER BY b.views DESC
+    LIMIT 4
+  `).all(book.id, book.category_id, book.category_id);
+
+  const { full_text, pages_json, ...cleanBook } = book;
+  res.json({ book: { ...cleanBook, pages }, related });
+});
+
+router.post('/books/:slugOrId/read', (req, res) => {
+  const book = findBook(req.params.slugOrId, false);
+  if (!book) return res.status(404).json({ error: 'Buku tidak ditemukan.' });
+
+  const { dayKey, visitorHash } = createAnonymousVisitorHash(req);
+  try {
+    const info = db
+      .prepare(`INSERT OR IGNORE INTO anonymous_stats_dedupe (book_id, event_type, visitor_hash, day_key) VALUES (?, 'read', ?, ?)`)
+      .run(book.id, visitorHash, dayKey);
+    if (info.changes > 0) {
+      db.prepare('UPDATE books SET readers = readers + 1 WHERE id = ?').run(book.id);
+      book.readers += 1;
+    }
+  } catch {}
+
+  res.json({ readers: book.readers, views: book.views });
+});
+
+router.post('/books/:slugOrId/share', (req, res) => {
+  const book = findBook(req.params.slugOrId, false);
+  if (!book) return res.status(404).json({ error: 'Buku tidak ditemukan.' });
+  db.prepare('UPDATE books SET shares = shares + 1 WHERE id = ?').run(book.id);
+  res.json({ shares: book.shares + 1 });
+});
+
+router.get('/books/:slugOrId/download', (req, res) => {
+  const session = getSession(req.cookies?.[CONFIG.COOKIE_NAME]);
+  const isAdmin = Boolean(session && !session.pending_2fa);
+  const book = findBook(req.params.slugOrId, isAdmin);
+  if (!book) return res.status(404).json({ error: 'Buku tidak ditemukan.' });
+
+  const relativePath = String(book.file_path || '').replace(/^\/+/, '');
+  const fullPath = path.resolve(ROOT_DIR, relativePath);
+  if (!fullPath.startsWith(path.resolve(ROOT_DIR, 'uploads')) || !fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: 'Berkas dokumen tidak ditemukan di penyimpanan.' });
+  }
+
+  db.prepare('UPDATE books SET downloads = downloads + 1 WHERE id = ?').run(book.id);
+  const ext = book.file_type === 'epub' ? 'epub' : 'pdf';
+  res.download(fullPath, `${book.slug}.${ext}`);
+});
+
+// ==========================================
+// FILMS PUBLIC API (YouTube Embed Collection)
+// ==========================================
+
+router.get('/films', (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const category = String(req.query.category || '').trim();
+  const year = req.query.year ? Number(req.query.year) : null;
+  const language = String(req.query.language || '').trim().toLowerCase();
+  const contributor = String(req.query.contributor || '').trim();
+  const sort = String(req.query.sort || 'newest');
+  const page = Math.max(1, Number(req.query.page || 1));
+  const limit = Math.min(48, Math.max(1, Number(req.query.limit || 12)));
+  const offset = (page - 1) * limit;
+
+  const conditions = [`f.status = 'publik'`];
+  const params = [];
+
+  if (category) {
+    if (/^\d+$/.test(category)) {
+      conditions.push('f.category_id = ?');
+      params.push(Number(category));
+    } else {
+      conditions.push('c.slug = ?');
+      params.push(category);
+    }
+  }
+  if (year && !Number.isNaN(year)) {
+    conditions.push('f.year = ?');
+    params.push(year);
+  }
+  if (language) {
+    conditions.push('LOWER(f.language) = ?');
+    params.push(language);
+  }
+  if (contributor) {
+    conditions.push('f.uploaded_by = ?');
+    params.push(contributor);
+  }
+
+  const starredFilmIds = safeJson(getSetting('home_featured_film_ids', '[]'), [])
+    .map(Number)
+    .filter((n) => Number.isInteger(n) && n > 0);
+  const starredFilmSet = new Set(starredFilmIds);
+  const filmStarOrder =
+    starredFilmIds.length > 0
+      ? `CASE f.id ${starredFilmIds.map((id, idx) => `WHEN ${id} THEN ${idx}`).join(' ')} ELSE 999999 END ASC, `
+      : '';
+
+  let orderBy = `${filmStarOrder}f.created_at DESC, f.id DESC`;
+  if (sort === 'popular') orderBy = `${filmStarOrder}f.views DESC, f.id DESC`;
+  else if (sort === 'alpha') orderBy = `${filmStarOrder}LOWER(f.title) ASC`;
+
+  let rows = [];
+  let total = 0;
+
+  if (q) {
+    const ftsQuery = toFtsQuery(q);
+    let usedFts = false;
+    if (ftsQuery) {
+      try {
+        const whereSql = conditions.join(' AND ');
+        total = db.prepare(`
+          SELECT COUNT(*) AS cnt
+          FROM films_fts ft
+          JOIN films f ON f.id = ft.rowid
+          LEFT JOIN categories c ON c.id = f.category_id
+          WHERE films_fts MATCH ? AND ${whereSql}
+        `).get(ftsQuery, ...params).cnt;
+
+        if (total > 0) {
+          usedFts = true;
+          const rankOrder = sort === 'newest' ? 'bm25(films_fts), f.created_at DESC' : orderBy;
+          rows = db.prepare(`
+            SELECT f.*,
+              c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+            FROM films_fts ft
+            JOIN films f ON f.id = ft.rowid
+            LEFT JOIN categories c ON c.id = f.category_id
+            WHERE films_fts MATCH ? AND ${whereSql}
+            ORDER BY ${rankOrder}
+            LIMIT ? OFFSET ?
+          `).all(ftsQuery, ...params, limit, offset);
+        }
+      } catch {
+        usedFts = false;
+      }
+    }
+
+    if (!usedFts) {
+      const like = `%${q}%`;
+      const likeWhere = [
+        ...conditions,
+        '(f.title LIKE ? OR f.alt_title LIKE ? OR f.director LIKE ? OR f.producer LIKE ? OR f.synopsis LIKE ? OR f.country LIKE ? OR f.uploaded_by LIKE ?)',
+      ].join(' AND ');
+      const likeParams = [...params, like, like, like, like, like, like, like];
+      total = db
+        .prepare(`SELECT COUNT(*) AS cnt FROM films f LEFT JOIN categories c ON c.id = f.category_id WHERE ${likeWhere}`)
+        .get(...likeParams).cnt;
+      rows = db
+        .prepare(`
+          SELECT f.*,
+            c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+          FROM films f
+          LEFT JOIN categories c ON c.id = f.category_id
+          WHERE ${likeWhere}
+          ORDER BY ${orderBy}
+          LIMIT ? OFFSET ?
+        `)
+        .all(...likeParams, limit, offset);
+    }
+  } else {
+    const whereSql = conditions.join(' AND ');
+    total = db
+      .prepare(`SELECT COUNT(*) AS cnt FROM films f LEFT JOIN categories c ON c.id = f.category_id WHERE ${whereSql}`)
+      .get(...params).cnt;
+    rows = db
+      .prepare(`
+        SELECT f.*,
+          c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+        FROM films f
+        LEFT JOIN categories c ON c.id = f.category_id
+        WHERE ${whereSql}
+        ORDER BY ${orderBy}
+        LIMIT ? OFFSET ?
+      `)
+      .all(...params, limit, offset);
+  }
+
+  const films = rows.map((f) => ({
+    ...f,
+    is_starred: starredFilmSet.has(f.id),
+    snippetHtml: q ? buildSafeSnippet(f.synopsis || `${f.title} ${f.director}`, q) : '',
+  }));
+
+  const years = db
+    .prepare(`SELECT DISTINCT year FROM films WHERE status = 'publik' AND year IS NOT NULL ORDER BY year DESC`)
+    .all()
+    .map((r) => r.year);
+  const languages = db
+    .prepare(`SELECT DISTINCT LOWER(language) AS language FROM films WHERE status = 'publik' ORDER BY language ASC`)
+    .all()
+    .map((r) => r.language);
+  const contributors = db
+    .prepare(`SELECT DISTINCT uploaded_by FROM films WHERE status = 'publik' AND uploaded_by != '' ORDER BY uploaded_by ASC`)
+    .all()
+    .map((r) => r.uploaded_by);
+
+  res.json({
+    films,
+    pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    filters: { years, languages, contributors },
+  });
+});
+
+function findFilm(slugOrId, allowNonPublic = false) {
+  const isNum = /^\d+$/.test(String(slugOrId));
+  return db
+    .prepare(`
+      SELECT f.*, c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+      FROM films f
+      LEFT JOIN categories c ON c.id = f.category_id
+      WHERE ${isNum ? 'f.id = ?' : 'f.slug = ?'}
+      ${allowNonPublic ? '' : "AND f.status = 'publik'"}
+    `)
+    .get(isNum ? Number(slugOrId) : String(slugOrId));
+}
+
+router.get('/films/:slugOrId', (req, res) => {
+  const session = getSession(req.cookies?.[CONFIG.COOKIE_NAME]);
+  const isAdmin = Boolean(session && !session.pending_2fa);
+  const film = findFilm(req.params.slugOrId, isAdmin);
+  if (!film) return res.status(404).json({ error: 'Film tidak ditemukan.' });
+
+  const related = db.prepare(`
+    SELECT f.id, f.slug, f.title, f.director, f.year, f.duration_minutes, f.country,
+           f.poster_path, f.views, f.uploaded_by, c.name AS category_name, c.name_en AS category_name_en
+    FROM films f
+    LEFT JOIN categories c ON c.id = f.category_id
+    WHERE f.status = 'publik' AND f.id != ? AND (f.category_id = ? OR ? IS NULL)
+    ORDER BY f.views DESC
+    LIMIT 4
+  `).all(film.id, film.category_id, film.category_id);
+
+  res.json({ film, related });
+});
+
+// POST /api/films/:slugOrId/watch (Auto +1 view each time watch page opens)
+router.post('/films/:slugOrId/watch', (req, res) => {
+  const film = findFilm(req.params.slugOrId, false);
+  if (!film) return res.status(404).json({ error: 'Film tidak ditemukan.' });
+  db.prepare('UPDATE films SET views = views + 1 WHERE id = ?').run(film.id);
+  res.json({ views: film.views + 1 });
+});
+
+router.post('/films/:slugOrId/share', (req, res) => {
+  const film = findFilm(req.params.slugOrId, false);
+  if (!film) return res.status(404).json({ error: 'Film tidak ditemukan.' });
+  db.prepare('UPDATE films SET shares = shares + 1 WHERE id = ?').run(film.id);
+  res.json({ shares: film.shares + 1 });
+});
+
+export default router;

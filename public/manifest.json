@@ -1,0 +1,17 @@
+{
+  "name": "Pustaka Jaringan",
+  "short_name": "Pustaka Jaringan",
+  "description": "Ruang arsip digital bersama dari jejaring perpustakaan jalanan untuk koleksi e-book, zine, dan film dokumenter/independen.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F4F1EA",
+  "theme_color": "#B24A34",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/assets/logo-pustaka-jaringan-dark.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}

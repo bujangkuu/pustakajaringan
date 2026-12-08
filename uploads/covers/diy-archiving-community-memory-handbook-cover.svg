@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 600" width="420" height="600">
+  <rect width="420" height="600" fill="#191619"/>
+  <rect x="20" y="20" width="380" height="560" fill="none" stroke="#978F94" stroke-opacity="0.35" stroke-width="1"/>
+  <rect x="20" y="20" width="8" height="560" fill="#CC4B37"/>
+  <line x1="40" y1="88" x2="380" y2="88" stroke="#978F94" stroke-opacity="0.3" stroke-width="1"/>
+  <text x="40" y="64" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" letter-spacing="2" fill="#978F94">ABT-2025-006</text>
+  <text x="380" y="64" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#CC4B37">2025</text>
+
+  <text x="40" y="138" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" letter-spacing="2.2" fill="#CC4B37">PANDUAN ORGANISASI</text>
+
+  <text x="40" y="204" font-family="Georgia, 'Times New Roman', serif" font-size="34" font-weight="700" fill="#F3EFEA">
+    <tspan x="40" dy="0">DIY Archiving &amp;</tspan><tspan x="40" dy="44">Community Memory</tspan><tspan x="40" dy="44">Handbook</tspan>
+  </text>
+
+  <line x1="40" y1="448" x2="120" y2="448" stroke="#CC4B37" stroke-width="3"/>
+  <text x="40" y="484" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="500" fill="#F3EFEA">Southeast Underground Librarians Network</text>
+  <text x="40" y="544" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" letter-spacing="2" fill="#978F94">ARSIP BAWAH TANAH</text>
+  <circle cx="364" cy="540" r="14" fill="none" stroke="#978F94" stroke-opacity="0.4" stroke-width="1.2"/>
+  <circle cx="364" cy="540" r="4" fill="#CC4B37"/>
+</svg>
