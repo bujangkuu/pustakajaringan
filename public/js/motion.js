@@ -9,6 +9,7 @@ const prefersReducedMotion = () =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let activeContexts = [];
+let syncScrollUi = null;
 
 function getGsap() {
   const g = typeof window !== 'undefined' ? window.gsap : null;
@@ -27,17 +28,47 @@ export function cleanupMotion() {
     } catch {}
   }
   activeContexts = [];
+  if (typeof syncScrollUi === 'function') {
+    requestAnimationFrame(() => syncScrollUi?.());
+  }
 }
 
 export function initScrollProgressBar() {
   const bar = document.getElementById('scroll-progress-bar');
-  if (!bar) return;
+  const topBtn = document.getElementById('scroll-top-btn');
+  if (!bar && !topBtn) return;
+
   const update = () => {
     const doc = document.documentElement;
-    const max = Math.max(1, doc.scrollHeight - window.innerHeight);
-    const pct = Math.min(1, Math.max(0, window.scrollY / max));
-    bar.style.transform = `scaleX(${pct})`;
+    const scrollable = Math.max(0, doc.scrollHeight - window.innerHeight);
+    const pct = scrollable > 0 ? Math.min(1, Math.max(0, window.scrollY / scrollable)) : 0;
+
+    if (bar) {
+      bar.style.transform = `scaleX(${pct})`;
+    }
+
+    if (topBtn) {
+      const path = window.location?.pathname || '/';
+      const isFullscreenMedia = /^\/baca\//.test(path) || /\/tonton\/?$/.test(path);
+      const shouldShow = !isFullscreenMedia && scrollable > 80 && pct >= 0.2;
+      topBtn.classList.toggle('is-visible', shouldShow);
+      topBtn.setAttribute('aria-hidden', String(!shouldShow));
+      topBtn.tabIndex = shouldShow ? 0 : -1;
+    }
   };
+
+  syncScrollUi = update;
+
+  if (topBtn && !topBtn.dataset.bound) {
+    topBtn.dataset.bound = '1';
+    topBtn.addEventListener('click', () => {
+      window.scrollTo({
+        top: 0,
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      });
+    });
+  }
+
   window.addEventListener('scroll', update, { passive: true });
   window.addEventListener('resize', update, { passive: true });
   update();
@@ -45,43 +76,227 @@ export function initScrollProgressBar() {
 
 export function animateHomeHero(root) {
   if (!root || prefersReducedMotion()) return;
+  const { gsap, ScrollTrigger } = getGsap();
+  if (!gsap) return;
+
+  const ctx = gsap.context(() => {
+    // 1. Entrance Stagger (left editorial column + 4 bottom stat cards)
+    const staggerTargets = root.querySelectorAll(
+      '.pj-hero-eyebrow, .pj-hero-display, .pj-hero-sub-row, .pj-hero-lead, .pj-hero-desc, .pj-hero-ctas, .pj-hero-footnote, .pj-ledger-cell'
+    );
+    if (staggerTargets.length > 0) {
+      gsap.from(staggerTargets, {
+        y: 22,
+        opacity: 0,
+        duration: 0.7,
+        ease: 'power3.out',
+        stagger: 0.08,
+        clearProps: 'transform,opacity',
+      });
+    }
+
+    // 2. Framed Logo Plate Entrance (scales gently while core emblem remains crisp)
+    const logoFrame = root.querySelector('.pj-hero-frame');
+    if (logoFrame) {
+      gsap.from(logoFrame, {
+        scale: 0.94,
+        opacity: 0,
+        duration: 0.85,
+        delay: 0.1,
+        ease: 'back.out(1.4)',
+        clearProps: 'transform,opacity',
+      });
+    }
+
+    // 3. Organic Ambient Floating ONLY on surrounding botanical/network ornament layers
+    const floatLayers = root.querySelectorAll('.pj-hero-ornament-float');
+    let floatTween = null;
+    if (floatLayers.length > 0) {
+      floatTween = gsap.fromTo(
+        floatLayers,
+        { y: -5, rotation: -1.5 },
+        {
+          y: 5,
+          rotation: 1.5,
+          duration: 4.5,
+          ease: 'sine.inOut',
+          repeat: -1,
+          yoyo: true,
+          stagger: 0.6,
+        }
+      );
+    }
+
+    // 4. Tactile Zine Press Micro-Interactions on Hero CTA Buttons
+    const cleanups = [];
+    root.querySelectorAll('.pj-hero-cta-btn').forEach((btn) => {
+      const onEnter = () => {
+        btn.classList.remove('is-pressed');
+        btn.classList.add('is-lifted');
+        gsap.to(btn, { x: -2, y: -2, duration: 0.14, ease: 'power2.out', overwrite: 'auto' });
+      };
+      const onLeave = () => {
+        btn.classList.remove('is-lifted', 'is-pressed');
+        gsap.to(btn, { x: 0, y: 0, duration: 0.16, ease: 'power2.out', overwrite: 'auto' });
+      };
+      const onDown = () => {
+        btn.classList.remove('is-lifted');
+        btn.classList.add('is-pressed');
+        gsap.to(btn, { x: 2, y: 2, duration: 0.08, ease: 'power2.out', overwrite: 'auto' });
+      };
+      const onUp = () => {
+        btn.classList.remove('is-pressed');
+        btn.classList.add('is-lifted');
+        gsap.to(btn, { x: -2, y: -2, duration: 0.12, ease: 'power2.out', overwrite: 'auto' });
+      };
+
+      btn.addEventListener('mouseenter', onEnter);
+      btn.addEventListener('mouseleave', onLeave);
+      btn.addEventListener('pointerdown', onDown);
+      btn.addEventListener('pointerup', onUp);
+
+      cleanups.push(() => {
+        btn.removeEventListener('mouseenter', onEnter);
+        btn.removeEventListener('mouseleave', onLeave);
+        btn.removeEventListener('pointerdown', onDown);
+        btn.removeEventListener('pointerup', onUp);
+      });
+    });
+
+    // 5. Scroll-Visible Stat Counter Animation
+    let counted = false;
+    const runCountUp = () => {
+      if (counted) return;
+      counted = true;
+      root.querySelectorAll('.pj-ledger-val[data-count]').forEach((el) => {
+        const target = Number(el.getAttribute('data-count') || 0);
+        if (!Number.isFinite(target) || target <= 0) return;
+        const obj = { val: 0 };
+        gsap.to(obj, {
+          val: target,
+          duration: 1.05,
+          ease: 'power2.out',
+          onUpdate: () => {
+            el.textContent = Math.round(obj.val).toLocaleString('id-ID');
+          },
+        });
+      });
+    };
+
+    const ledgerBar = root.querySelector('.pj-ledger-bar');
+    if (ledgerBar && ScrollTrigger) {
+      ScrollTrigger.create({
+        trigger: ledgerBar,
+        start: 'top 98%',
+        once: true,
+        onEnter: runCountUp,
+      });
+      ScrollTrigger.refresh();
+    } else {
+      runCountUp();
+    }
+
+    // 6. Lifelike Periodic Eye-Blink + Auto-Pause when Hero is off-screen or tab is hidden
+    const eyelids = root.querySelectorAll('.pj-eyelid');
+    let blinkDelay = null;
+    let blinkTl = null;
+    let isHeroInView = true;
+    let isTabVisible = !document.hidden;
+    const isAmbientActive = () => isHeroInView && isTabVisible;
+
+    const scheduleBlink = (delaySec) => {
+      blinkDelay?.kill();
+      blinkDelay = null;
+      if (eyelids.length === 0 || !isAmbientActive()) return;
+
+      blinkDelay = gsap.delayedCall(delaySec, () => {
+        blinkDelay = null;
+        if (!isAmbientActive()) return;
+
+        blinkTl = gsap.timeline({
+          onComplete: () => {
+            blinkTl = null;
+            if (isAmbientActive()) scheduleBlink(3.0 + Math.random() * 1.0);
+          },
+        });
+        blinkTl
+          .to(eyelids, { y: 0, duration: 0.085, ease: 'power2.in' })
+          .to(eyelids, { y: 0, duration: 0.045 })
+          .to(eyelids, { y: -48, duration: 0.115, ease: 'power2.out' });
+
+        if (Math.random() < 0.2) {
+          blinkTl
+            .to(eyelids, { y: 0, duration: 0.075, ease: 'power2.in' }, '+=0.14')
+            .to(eyelids, { y: 0, duration: 0.035 })
+            .to(eyelids, { y: -48, duration: 0.1, ease: 'power2.out' });
+        }
+      });
+    };
+
+    const syncAmbientPlayback = () => {
+      if (isAmbientActive()) {
+        floatTween?.play();
+        if (eyelids.length > 0 && !blinkDelay && !blinkTl) {
+          scheduleBlink(1.4 + Math.random() * 1.2);
+        }
+      } else {
+        floatTween?.pause();
+        blinkDelay?.kill();
+        blinkDelay = null;
+        blinkTl?.kill();
+        blinkTl = null;
+        if (eyelids.length > 0) gsap.set(eyelids, { y: -48 });
+      }
+    };
+
+    if (eyelids.length > 0) {
+      gsap.set(eyelids, { y: -48 });
+      if (isAmbientActive()) scheduleBlink(1.8);
+    }
+
+    const heroSection = root.querySelector('.pj-hero');
+    if (heroSection && typeof IntersectionObserver !== 'undefined') {
+      const io = new IntersectionObserver(
+        (entries) => {
+          isHeroInView = Boolean(entries[0]?.isIntersecting);
+          syncAmbientPlayback();
+        },
+        { threshold: 0.02 }
+      );
+      io.observe(heroSection);
+      cleanups.push(() => io.disconnect());
+    }
+
+    const onVisChange = () => {
+      isTabVisible = !document.hidden;
+      syncAmbientPlayback();
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    cleanups.push(() => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      blinkDelay?.kill();
+      blinkTl?.kill();
+    });
+
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }, root);
+
+  activeContexts.push(ctx);
+}
+
+export function animateLoginPortal(root) {
+  if (!root || prefersReducedMotion()) return;
   const { gsap } = getGsap();
   if (!gsap) return;
 
   const ctx = gsap.context(() => {
     const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
-
-    tl.from('.pj-hero-eyebrow', { y: 14, opacity: 0, duration: 0.4 })
-      .from('.pj-hero-display', { y: 24, opacity: 0, duration: 0.55 }, '-=0.25')
-      .from('.pj-hero-sub', { x: -16, opacity: 0, duration: 0.4 }, '-=0.3')
-      .from('.pj-hero-lead', { y: 14, opacity: 0, duration: 0.4 }, '-=0.28')
-      .from('.pj-hero-ctas > *', { y: 14, opacity: 0, stagger: 0.08, duration: 0.38 }, '-=0.22')
-      .from('.pj-hero-art-seamless', { y: 20, opacity: 0, scale: 0.97, duration: 0.68 }, 0.1)
-      .from('.pj-ledger-cell', { y: 14, opacity: 0, stagger: 0.06, duration: 0.38 }, '-=0.35');
-
-    // Subtle organic woodcut float on hero illustration
-    gsap.to('.pj-hero-art-seamless', {
-      y: -6,
-      duration: 3.6,
-      ease: 'sine.inOut',
-      repeat: -1,
-      yoyo: true,
-    });
-
-    // Animated ledger count-up
-    root.querySelectorAll('.pj-ledger-val[data-count]').forEach((el) => {
-      const target = Number(el.getAttribute('data-count') || 0);
-      if (!Number.isFinite(target) || target <= 0) return;
-      const obj = { val: 0 };
-      gsap.to(obj, {
-        val: target,
-        duration: 0.95,
-        ease: 'power2.out',
-        onUpdate: () => {
-          el.textContent = Math.round(obj.val).toLocaleString('id-ID');
-        },
-      });
-    });
+    tl.from('.auth-split-card', { y: 24, opacity: 0, duration: 0.52, clearProps: 'transform,opacity' })
+      .from('.auth-split-art', { y: 16, opacity: 0, scale: 0.97, duration: 0.5, clearProps: 'transform,opacity' }, '-=0.3')
+      .from('.auth-role-item', { y: 12, opacity: 0, stagger: 0.08, duration: 0.36, clearProps: 'transform,opacity' }, '-=0.28')
+      .from('.auth-stagger', { y: 14, opacity: 0, stagger: 0.06, duration: 0.38, clearProps: 'transform,opacity' }, '-=0.36');
   }, root);
 
   activeContexts.push(ctx);

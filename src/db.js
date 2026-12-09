@@ -147,6 +147,17 @@ export function initSchema() {
       status TEXT NOT NULL DEFAULT 'baru',
       created_at TEXT DEFAULT (datetime('now'))
     );
+
+    -- Composite Performance Indexes for Catalog, Popular Sort, Collectives & Audit Log
+    CREATE INDEX IF NOT EXISTS idx_books_status_created ON books(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_books_status_views ON books(status, views DESC);
+    CREATE INDEX IF NOT EXISTS idx_books_status_cat ON books(status, category_id);
+    CREATE INDEX IF NOT EXISTS idx_books_status_uploader ON books(status, uploaded_by);
+    CREATE INDEX IF NOT EXISTS idx_films_status_created ON films(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_films_status_views ON films(status, views DESC);
+    CREATE INDEX IF NOT EXISTS idx_films_status_cat ON films(status, category_id);
+    CREATE INDEX IF NOT EXISTS idx_films_status_uploader ON films(status, uploaded_by);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
   `);
 
   // Non-destructive migrations for existing databases
@@ -170,6 +181,12 @@ export function initSchema() {
   }
   if (!hasColumn('admins', 'bio')) {
     db.exec(`ALTER TABLE admins ADD COLUMN bio TEXT DEFAULT ''`);
+  }
+  if (!hasColumn('admins', 'instagram_url')) {
+    db.exec(`ALTER TABLE admins ADD COLUMN instagram_url TEXT DEFAULT ''`);
+  }
+  if (!hasColumn('admins', 'threads_url')) {
+    db.exec(`ALTER TABLE admins ADD COLUMN threads_url TEXT DEFAULT ''`);
   }
   if (!hasColumn('books', 'uploaded_by')) {
     db.exec(`ALTER TABLE books ADD COLUMN uploaded_by TEXT DEFAULT ''`);
@@ -335,6 +352,12 @@ export function initSchema() {
   ).run();
   db.prepare(
     `INSERT OR IGNORE INTO settings (key, value) VALUES ('about_colophon_text', 'Hak cipta (termasuk hak moral) atas pengelolaan, penyuntingan, tata letak, hasil digitalisasi, dan desain situs ini, kecuali dinyatakan sebaliknya, kami tiadakan. Semua publikasi yang ditampilkan di sini tetap menjadi milik pencipta, penerbit, dan kontributor masing-masing. Jika terdapat kekeliruan atau keberatan mengenai hak atas karya, hubungi kami di')`
+  ).run();
+  db.prepare(
+    `INSERT OR IGNORE INTO settings (key, value) VALUES ('about_join_title', 'Gabung Jejaring')`
+  ).run();
+  db.prepare(
+    `INSERT OR IGNORE INTO settings (key, value) VALUES ('about_join_text', 'Punya koleksi perpustakaan jalanan atau film independen yang ingin didigitalisasi? Kirim pesan ke email kami untuk mulai mengelola arsip bersama.')`
   ).run();
 
   // Homepage Curation / Home Control defaults

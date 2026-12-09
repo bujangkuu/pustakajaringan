@@ -4,6 +4,7 @@ import express from 'express';
 import { db, getSetting } from '../db.js';
 import { ROOT_DIR, CONFIG } from '../config.js';
 import { createAnonymousVisitorHash, getSession } from '../auth.js';
+import { copyrightReportSchema, formatZodError, sanitizePlainText } from '../security.js';
 
 const router = express.Router();
 
@@ -72,25 +73,41 @@ router.get('/branding', (_req, res) => {
   res.json({
     site_name: getSetting('site_name', 'Pustaka Jaringan'),
     site_tagline: getSetting('site_tagline', 'Arsip Digital Jejaring Perpustakaan Jalanan'),
+    site_tagline_en: getSetting('site_tagline_en', 'Street Library Network Digital Archive'),
     site_logo: getSetting('site_logo', '/assets/logo-pustaka-jaringan.jpg') || '/assets/logo-pustaka-jaringan.jpg',
     hero_banner: getSetting('hero_banner', '/assets/logo-pustaka-jaringan.jpg') || '/assets/logo-pustaka-jaringan.jpg',
     accent_color: getSetting('accent_color', ''),
     header_announcement: getSetting('header_announcement', ''),
+    header_announcement_en: getSetting('header_announcement_en', ''),
     header_show_search: getSetting('header_show_search', '1') !== '0',
+    header_show_portal: getSetting('header_show_portal', '1') !== '0',
     header_nav: safeJson(
       getSetting('header_nav_json', '["home","films","collections","collectives","about","library"]'),
       ['home', 'films', 'collections', 'collectives', 'about', 'library']
     ),
     footer_brand: getSetting('footer_brand', getSetting('site_name', 'Pustaka Jaringan')),
+    footer_subbrand: getSetting('footer_subbrand', 'Ruang Arsip Digital & Kolektif Literasi Terbuka'),
+    footer_subbrand_en: getSetting('footer_subbrand_en', 'Open Digital Archive & Literacy Collective'),
     footer_desc: getSetting(
       'footer_desc',
-      'Arsip digital terbuka yang dikelola bersama oleh perpustakaan jalanan, taman baca, dan kolektif independen. Tanpa akun wajib, tanpa pelacakan pribadi.'
+      'Dirawat mandiri oleh jejaring perpustakaan jalanan, taman baca swadaya, dan pegiat literasi untuk melestarikan bacaan dan sinema independen secara terbuka. Tanpa sekat komersial, tanpa batas akses.'
     ),
     footer_desc_en: getSetting(
       'footer_desc_en',
-      'Open-access digital archive maintained by street libraries, reading rooms, and independent collectives. No mandatory accounts, no personal tracking.'
+      'Independently maintained by street library networks, grassroots reading spaces, and literacy activists to preserve independent reading and cinema openly. Non-commercial, unrestricted access.'
     ),
-    footer_copyright: getSetting('footer_copyright', ''),
+    footer_stamp: getSetting('footer_stamp', 'Dirawat dengan cinta, bukan milik negara'),
+    footer_stamp_en: getSetting('footer_stamp_en', 'Cared for with love, not state-owned'),
+    footer_copyright: getSetting(
+      'footer_copyright',
+      '© Pustaka Jaringan — Dari Jalanan untuk Pengetahuan Publik. Bebas digandakan dan disebarluaskan untuk kepentingan non-komersial.'
+    ),
+    footer_copyright_en: getSetting(
+      'footer_copyright_en',
+      '© Pustaka Jaringan — From the Streets for Public Knowledge. Free to copy and share for non-commercial purposes.'
+    ),
+    footer_show_ribbon: getSetting('footer_show_ribbon', '1') !== '0',
+    footer_show_stats: getSetting('footer_show_stats', '1') !== '0',
     footer_links: safeJson(getSetting('footer_links_json', '[]'), []),
     hero_eyebrow: getSetting('hero_eyebrow', 'ARSIP TERBUKA • TANPA BATAS KOMERSIAL'),
     hero_title: getSetting('hero_title', 'Ruang baca kolektif untuk literatur yang tak boleh hilang.'),
@@ -127,6 +144,11 @@ router.get('/branding', (_req, res) => {
     about_colophon_text: getSetting(
       'about_colophon_text',
       'Hak cipta (termasuk hak moral) atas pengelolaan, penyuntingan, tata letak, hasil digitalisasi, dan desain situs ini, kecuali dinyatakan sebaliknya, kami tiadakan. Semua publikasi yang ditampilkan di sini tetap menjadi milik pencipta, penerbit, dan kontributor masing-masing. Jika terdapat kekeliruan atau keberatan mengenai hak atas karya, hubungi kami di'
+    ),
+    about_join_title: getSetting('about_join_title', 'Gabung Jejaring'),
+    about_join_text: getSetting(
+      'about_join_text',
+      'Punya koleksi perpustakaan jalanan atau film independen yang ingin didigitalisasi? Kirim pesan ke email kami untuk mulai mengelola arsip bersama.'
     ),
     home_featured_enabled: getSetting('home_featured_enabled', '1') !== '0',
     home_featured_title: getSetting('home_featured_title', 'Buku Pilihan & Terpopuler'),
@@ -265,20 +287,20 @@ router.get('/home-showcase', (_req, res) => {
 
 // POST /api/reports/copyright (Public copyright correction / takedown request form)
 router.post('/reports/copyright', (req, res) => {
-  const reporterName = String(req.body?.reporter_name || '').trim();
-  const reporterEmail = String(req.body?.reporter_email || '').trim();
-  const contentTitle = String(req.body?.content_title || '').trim();
-  const contentUrl = String(req.body?.content_url || '').trim();
-  const reason = String(req.body?.reason || '').trim();
-
-  if (!reporterName || !reporterEmail || !contentTitle || !reason) {
-    return res.status(400).json({ error: 'Nama pelapor, email, judul konten, dan keterangan laporan wajib diisi.' });
+  const parsed = copyrightReportSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: formatZodError(parsed.error) });
   }
+  const reporterName = sanitizePlainText(parsed.data.reporter_name, 120);
+  const reporterEmail = sanitizePlainText(parsed.data.reporter_email, 160);
+  const contentTitle = sanitizePlainText(parsed.data.content_title, 200);
+  const contentUrl = sanitizePlainText(parsed.data.content_url || '', 300);
+  const reason = sanitizePlainText(parsed.data.reason, 2000);
 
   db.prepare(`
     INSERT INTO copyright_reports (reporter_name, reporter_email, content_url, content_title, reason)
     VALUES (?, ?, ?, ?, ?)
-  `).run(reporterName.slice(0, 120), reporterEmail.slice(0, 160), contentUrl.slice(0, 300), contentTitle.slice(0, 200), reason.slice(0, 2000));
+  `).run(reporterName, reporterEmail, contentUrl, contentTitle, reason);
 
   res.status(201).json({
     ok: true,
@@ -300,6 +322,8 @@ router.get('/collectives', (_req, res) => {
       n.name,
       COALESCE((SELECT a.avatar_path FROM admins a WHERE a.name = n.name LIMIT 1), '') AS avatar_path,
       COALESCE((SELECT a.bio FROM admins a WHERE a.name = n.name LIMIT 1), '') AS bio,
+      COALESCE((SELECT a.instagram_url FROM admins a WHERE a.name = n.name LIMIT 1), '') AS instagram_url,
+      COALESCE((SELECT a.threads_url FROM admins a WHERE a.name = n.name LIMIT 1), '') AS threads_url,
       COALESCE((SELECT a.role FROM admins a WHERE a.name = n.name LIMIT 1), 'child') AS role,
       (SELECT COUNT(*) FROM books b WHERE b.status = 'publik' AND b.uploaded_by = n.name) AS book_count,
       (SELECT COUNT(*) FROM films f WHERE f.status = 'publik' AND f.uploaded_by = n.name) AS film_count,
@@ -328,7 +352,7 @@ router.get('/collectives/:name', (req, res) => {
   if (!name) return res.status(400).json({ error: 'Nama kolektif tidak valid.' });
 
   const adminInfo = db
-    .prepare('SELECT name, avatar_path, bio, role FROM admins WHERE LOWER(name) = LOWER(?) LIMIT 1')
+    .prepare('SELECT name, avatar_path, bio, instagram_url, threads_url, role FROM admins WHERE LOWER(name) = LOWER(?) LIMIT 1')
     .get(name);
   const canonicalName = adminInfo?.name || name;
 
@@ -367,6 +391,8 @@ router.get('/collectives/:name', (req, res) => {
       name: canonicalName,
       avatar_path: adminInfo?.avatar_path || '',
       bio: adminInfo?.bio || '',
+      instagram_url: adminInfo?.instagram_url || '',
+      threads_url: adminInfo?.threads_url || '',
       role: adminInfo?.role || 'child',
       book_count: books.length,
       film_count: films.length,
@@ -408,11 +434,26 @@ router.get('/stats/summary', (_req, res) => {
     )
   `).get().cnt;
 
+  const totalCollectives = db.prepare(`
+    SELECT COUNT(DISTINCT name) AS cnt FROM (
+      SELECT name FROM admins WHERE is_active = 1
+      UNION
+      SELECT uploaded_by AS name FROM books WHERE status = 'publik' AND uploaded_by != ''
+      UNION
+      SELECT uploaded_by AS name FROM films WHERE status = 'publik' AND uploaded_by != ''
+    )
+    WHERE name IS NOT NULL AND TRIM(name) != ''
+  `).get().cnt;
+
+  const activeAdmins = db.prepare('SELECT COUNT(*) AS cnt FROM admins WHERE is_active = 1').get().cnt;
+
   res.json({
     ...summary,
     ...filmSummary,
     total_categories: catCount,
+    total_collectives: totalCollectives,
     active_collectives: collectives,
+    active_admins: activeAdmins,
   });
 });
 

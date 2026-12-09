@@ -33,15 +33,82 @@ import {
   verifyTotpCode,
 } from '../auth.js';
 import { extractEpubText, extractPdfText, saveGeneratedCover } from '../pdf.js';
+import {
+  accountInputSchema,
+  bookInputSchema,
+  categoryInputSchema,
+  filmInputSchema,
+  formatZodError,
+  loginSchema,
+  parseOfficialYouTubeUrl,
+  sanitizePlainText,
+  validateFileMagicBytes,
+} from '../security.js';
 
 const router = express.Router();
 
+const SOCIAL_HOSTS = {
+  instagram: new Set(['instagram.com', 'www.instagram.com', 'm.instagram.com']),
+  threads: new Set(['threads.net', 'www.threads.net', 'threads.com', 'www.threads.com']),
+};
+
+function normalizeSocialUrl(raw, platform) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return { ok: true, url: '' };
+  if (trimmed.length > 200) {
+    return {
+      ok: false,
+      error: `URL ${platform === 'instagram' ? 'Instagram' : 'Threads'} maksimal 200 karakter.`,
+    };
+  }
+  if (/^@?[a-zA-Z0-9._]{1,60}$/.test(trimmed)) {
+    const handle = trimmed.replace(/^@/, '');
+    const url =
+      platform === 'instagram'
+        ? `https://www.instagram.com/${handle}`
+        : `https://www.threads.net/@${handle}`;
+    return { ok: true, url };
+  }
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return {
+      ok: false,
+      error: `URL ${platform === 'instagram' ? 'Instagram' : 'Threads'} tidak valid.`,
+    };
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    return { ok: false, error: 'URL profil harus menggunakan protokol http atau https.' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!SOCIAL_HOSTS[platform]?.has(host)) {
+    return {
+      ok: false,
+      error:
+        platform === 'instagram'
+          ? 'URL Instagram harus mengarah ke domain resmi instagram.com.'
+          : 'URL Threads harus mengarah ke domain resmi threads.net atau threads.com.',
+    };
+  }
+  return { ok: true, url: parsed.href };
+}
+
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 30,
+  max: Number(process.env.AUTH_RATE_LIMIT_MAX || 10),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Terlalu banyak percobaan login. Silakan coba lagi dalam 15 menit.' },
+});
+
+const uploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number(process.env.UPLOAD_RATE_LIMIT_MAX || 40),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Batas unggahan sementara tercapai. Silakan coba lagi dalam 15 menit.' },
 });
 
 const storage = multer.diskStorage({
@@ -50,11 +117,19 @@ const storage = multer.diskStorage({
     else cb(null, PDF_DIR);
   },
   filename: (_req, file, cb) => {
-    const ext =
-      path.extname(file.originalname || '').toLowerCase() ||
-      (['cover', 'poster', 'avatar', 'logo'].includes(file.fieldname) ? '.jpg' : '.pdf');
-    const unique = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`;
-    cb(null, unique);
+    const rawExt = path.extname(file.originalname || '').toLowerCase();
+    const isImageField = ['cover', 'poster', 'avatar', 'logo'].includes(file.fieldname);
+    const allowedExt = isImageField
+      ? ['.jpg', '.jpeg', '.png', '.webp'].includes(rawExt)
+        ? rawExt === '.jpeg'
+          ? '.jpg'
+          : rawExt
+        : '.jpg'
+      : ['.pdf', '.epub'].includes(rawExt)
+      ? rawExt
+      : '.pdf';
+    // Randomized UUID filename prevents Path Traversal and predictable file execution
+    cb(null, `${crypto.randomUUID()}${allowedExt}`);
   },
 });
 
@@ -72,10 +147,10 @@ function createUploadMiddleware() {
         return cb(new Error('Format buku harus PDF atau EPUB.'));
       }
       if (['cover', 'poster', 'avatar', 'logo'].includes(file.fieldname)) {
-        if (/^image\/(jpeg|png|webp|svg\+xml|gif)$/.test(file.mimetype)) {
+        if (/^image\/(jpeg|png|webp)$/.test(file.mimetype)) {
           return cb(null, true);
         }
-        return cb(new Error('Format gambar harus JPG, PNG, WebP, atau SVG.'));
+        return cb(new Error('Format gambar harus JPG, PNG, atau WebP (maks. 5 MB).'));
       }
       cb(null, false);
     },
@@ -88,17 +163,45 @@ function createUploadMiddleware() {
   ]);
 }
 
-function handleUpload(req, res, next) {
-  const upload = createUploadMiddleware();
-  upload(req, res, (err) => {
-    if (err) {
-      if (err.code === 'LIMIT_FILE_SIZE') {
-        const maxMb = getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB));
-        return res.status(400).json({ error: `Ukuran berkas melebihi batas maksimal ${maxMb} MB.` });
-      }
-      return res.status(400).json({ error: err.message || 'Gagal mengunggah berkas.' });
+function cleanupReqFiles(files) {
+  if (!files) return;
+  for (const list of Object.values(files)) {
+    for (const f of list || []) {
+      try {
+        if (f?.path && fs.existsSync(f.path)) fs.unlinkSync(f.path);
+      } catch {}
     }
-    next();
+  }
+}
+
+function handleUpload(req, res, next) {
+  uploadLimiter(req, res, () => {
+    const upload = createUploadMiddleware();
+    upload(req, res, (err) => {
+      if (err) {
+        cleanupReqFiles(req.files);
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          const maxMb = getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB));
+          return res.status(400).json({ error: `Ukuran berkas melebihi batas maksimal ${maxMb} MB.` });
+        }
+        return res.status(400).json({ error: err.message || 'Gagal mengunggah berkas.' });
+      }
+
+      // Magic Bytes signature & strict size validation (50 MB PDF/EPUB, 5 MB JPG/PNG/WebP)
+      if (req.files) {
+        for (const [field, list] of Object.entries(req.files)) {
+          const kind = field === 'bookFile' ? 'book' : 'image';
+          for (const f of list || []) {
+            const check = validateFileMagicBytes(f.path, kind);
+            if (!check.ok) {
+              cleanupReqFiles(req.files);
+              return res.status(400).json({ error: check.error });
+            }
+          }
+        }
+      }
+      next();
+    });
   });
 }
 
@@ -136,18 +239,20 @@ router.get('/me', (req, res) => {
       is_active: Boolean(session.is_active),
       avatar_path: session.avatar_path || '',
       bio: session.bio || '',
+      instagram_url: session.instagram_url || '',
+      threads_url: session.threads_url || '',
       totp_enabled: Boolean(session.totp_enabled),
     },
   });
 });
 
 router.post('/login', authLimiter, (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const password = String(req.body?.password || '');
-
-  if (!email || !password) {
-    return res.status(400).json({ error: 'Email dan password wajib diisi.' });
+  const parsed = loginSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: formatZodError(parsed.error) });
   }
+  const email = parsed.data.email.toLowerCase();
+  const password = parsed.data.password;
 
   const admin = db.prepare('SELECT * FROM admins WHERE LOWER(email) = ?').get(email);
   if (!admin || !verifyPassword(password, admin.password_hash)) {
@@ -301,8 +406,23 @@ router.put('/profile', requireAdmin, handleUpload, (req, res) => {
   }
   const bio = bioRaw.slice(0, 250);
 
-  db.prepare('UPDATE admins SET name = ?, email = ?, avatar_path = ?, bio = ? WHERE id = ?')
-    .run(name, email, avatarPath, bio, existing.id);
+  const igRaw = req.body?.instagram_url !== undefined ? req.body.instagram_url : existing.instagram_url || '';
+  const thRaw = req.body?.threads_url !== undefined ? req.body.threads_url : existing.threads_url || '';
+  const igCheck = normalizeSocialUrl(igRaw, 'instagram');
+  if (!igCheck.ok) {
+    if (avatarFile) fs.unlinkSync(avatarFile.path);
+    return res.status(400).json({ error: igCheck.error });
+  }
+  const thCheck = normalizeSocialUrl(thRaw, 'threads');
+  if (!thCheck.ok) {
+    if (avatarFile) fs.unlinkSync(avatarFile.path);
+    return res.status(400).json({ error: thCheck.error });
+  }
+  const instagramUrl = igCheck.url;
+  const threadsUrl = thCheck.url;
+
+  db.prepare('UPDATE admins SET name = ?, email = ?, avatar_path = ?, bio = ?, instagram_url = ?, threads_url = ? WHERE id = ?')
+    .run(name, email, avatarPath, bio, instagramUrl, threadsUrl, existing.id);
 
   // Sync collective credit on content uploaded by this admin if name changed
   if (name !== existing.name) {
@@ -320,6 +440,8 @@ router.put('/profile', requireAdmin, handleUpload, (req, res) => {
       role: existing.role === 'master' ? 'master' : 'child',
       avatar_path: avatarPath,
       bio,
+      instagram_url: instagramUrl,
+      threads_url: threadsUrl,
       totp_enabled: Boolean(existing.totp_enabled),
     },
     message: 'Profil akun Anda berhasil diperbarui.',
@@ -459,8 +581,11 @@ router.put('/settings', requireAdmin, requireMaster, (req, res) => {
 // Master-only Website Header, Footer & Branding Customization
 router.put('/branding', requireAdmin, requireMaster, handleUpload, (req, res) => {
   const logoFile = req.files?.logo?.[0];
-  const siteName = String(req.body?.site_name ?? getSetting('site_name', 'Arsip Bawah Tanah')).trim() || 'Arsip Bawah Tanah';
-  const siteTagline = String(req.body?.site_tagline ?? getSetting('site_tagline', 'Pustaka Digital Terbuka')).trim();
+  const siteName = String(req.body?.site_name ?? getSetting('site_name', 'Pustaka Jaringan')).trim() || 'Pustaka Jaringan';
+  const siteTagline = String(req.body?.site_tagline ?? getSetting('site_tagline', 'Arsip Digital Jejaring Perpustakaan Jalanan')).trim();
+  const siteTaglineEn = String(
+    req.body?.site_tagline_en ?? getSetting('site_tagline_en', 'Street Library Network Digital Archive')
+  ).trim();
   let siteLogo = getSetting('site_logo', '');
 
   if (req.body?.remove_logo === '1') {
@@ -475,6 +600,7 @@ router.put('/branding', requireAdmin, requireMaster, handleUpload, (req, res) =>
   const accentRaw = String(req.body?.accent_color ?? getSetting('accent_color', '')).trim();
   const accentColor = /^#[0-9a-fA-F]{6}$/.test(accentRaw) ? accentRaw : '';
   const headerAnnouncement = String(req.body?.header_announcement ?? getSetting('header_announcement', '')).trim();
+  const headerAnnouncementEn = String(req.body?.header_announcement_en ?? getSetting('header_announcement_en', '')).trim();
   const headerShowSearch =
     req.body?.header_show_search !== undefined
       ? req.body.header_show_search === '1' || req.body.header_show_search === 'true'
@@ -496,10 +622,29 @@ router.put('/branding', requireAdmin, requireMaster, handleUpload, (req, res) =>
     } catch {}
   }
 
+  const headerShowPortal =
+    req.body?.header_show_portal === '0' || req.body?.header_show_portal === 'false' ? '0' : '1';
   const footerBrand = String(req.body?.footer_brand ?? getSetting('footer_brand', siteName)).trim() || siteName;
+  const footerSubbrand = String(
+    req.body?.footer_subbrand ?? getSetting('footer_subbrand', 'Ruang Arsip Digital & Kolektif Literasi Terbuka')
+  ).trim();
+  const footerSubbrandEn = String(
+    req.body?.footer_subbrand_en ?? getSetting('footer_subbrand_en', 'Open Digital Archive & Literacy Collective')
+  ).trim();
   const footerDesc = String(req.body?.footer_desc ?? getSetting('footer_desc', '')).trim();
   const footerDescEn = String(req.body?.footer_desc_en ?? getSetting('footer_desc_en', '')).trim();
+  const footerStamp = String(
+    req.body?.footer_stamp ?? getSetting('footer_stamp', 'Dirawat dengan cinta, bukan milik negara')
+  ).trim();
+  const footerStampEn = String(
+    req.body?.footer_stamp_en ?? getSetting('footer_stamp_en', 'Cared for with love, not state-owned')
+  ).trim();
   const footerCopyright = String(req.body?.footer_copyright ?? getSetting('footer_copyright', '')).trim();
+  const footerCopyrightEn = String(req.body?.footer_copyright_en ?? getSetting('footer_copyright_en', '')).trim();
+  const footerShowRibbon =
+    req.body?.footer_show_ribbon === '0' || req.body?.footer_show_ribbon === 'false' ? '0' : '1';
+  const footerShowStats =
+    req.body?.footer_show_stats === '0' || req.body?.footer_show_stats === 'false' ? '0' : '1';
   const heroEyebrow = String(req.body?.hero_eyebrow ?? getSetting('hero_eyebrow', '')).trim();
   const heroTitle = String(req.body?.hero_title ?? getSetting('hero_title', '')).trim();
   const heroLead = String(req.body?.hero_lead ?? getSetting('hero_lead', '')).trim();
@@ -529,15 +674,25 @@ router.put('/branding', requireAdmin, requireMaster, handleUpload, (req, res) =>
 
   setSetting('site_name', siteName);
   setSetting('site_tagline', siteTagline);
+  setSetting('site_tagline_en', siteTaglineEn);
   setSetting('site_logo', siteLogo);
   setSetting('accent_color', accentColor);
   setSetting('header_announcement', headerAnnouncement);
+  setSetting('header_announcement_en', headerAnnouncementEn);
   setSetting('header_show_search', headerShowSearch);
+  setSetting('header_show_portal', headerShowPortal);
   setSetting('header_nav_json', JSON.stringify(headerNav));
   setSetting('footer_brand', footerBrand);
+  setSetting('footer_subbrand', footerSubbrand);
+  setSetting('footer_subbrand_en', footerSubbrandEn);
   setSetting('footer_desc', footerDesc);
   setSetting('footer_desc_en', footerDescEn);
+  setSetting('footer_stamp', footerStamp);
+  setSetting('footer_stamp_en', footerStampEn);
   setSetting('footer_copyright', footerCopyright);
+  setSetting('footer_copyright_en', footerCopyrightEn);
+  setSetting('footer_show_ribbon', footerShowRibbon);
+  setSetting('footer_show_stats', footerShowStats);
   setSetting('footer_links_json', JSON.stringify(footerLinks));
   setSetting('hero_eyebrow', heroEyebrow);
   setSetting('hero_title', heroTitle);
@@ -554,15 +709,25 @@ router.put('/branding', requireAdmin, requireMaster, handleUpload, (req, res) =>
     branding: {
       site_name: siteName,
       site_tagline: siteTagline,
+      site_tagline_en: siteTaglineEn,
       site_logo: siteLogo,
       accent_color: accentColor,
       header_announcement: headerAnnouncement,
+      header_announcement_en: headerAnnouncementEn,
       header_show_search: headerShowSearch !== '0',
+      header_show_portal: headerShowPortal !== '0',
       header_nav: headerNav,
       footer_brand: footerBrand,
+      footer_subbrand: footerSubbrand,
+      footer_subbrand_en: footerSubbrandEn,
       footer_desc: footerDesc,
       footer_desc_en: footerDescEn,
+      footer_stamp: footerStamp,
+      footer_stamp_en: footerStampEn,
       footer_copyright: footerCopyright,
+      footer_copyright_en: footerCopyrightEn,
+      footer_show_ribbon: footerShowRibbon !== '0',
+      footer_show_stats: footerShowStats !== '0',
       footer_links: footerLinks,
       hero_eyebrow: heroEyebrow,
       hero_title: heroTitle,
@@ -586,6 +751,8 @@ router.put('/about', requireAdmin, requireMaster, (req, res) => {
   const aboutCopyrightBox = String(req.body?.about_copyright_box ?? '').trim();
   const aboutColophonTitle = String(req.body?.about_colophon_title ?? '').trim();
   const aboutColophonText = String(req.body?.about_colophon_text ?? '').trim();
+  const aboutJoinTitle = String(req.body?.about_join_title ?? '').trim() || 'Gabung Jejaring';
+  const aboutJoinText = String(req.body?.about_join_text ?? '').trim();
   const contactEmail = String(req.body?.contact_email ?? getSetting('contact_email', 'redaksi@pustakajaringan.id')).trim() || 'redaksi@pustakajaringan.id';
 
   setSetting('about_eyebrow', aboutEyebrow);
@@ -596,9 +763,11 @@ router.put('/about', requireAdmin, requireMaster, (req, res) => {
   setSetting('about_copyright_box', aboutCopyrightBox);
   setSetting('about_colophon_title', aboutColophonTitle);
   setSetting('about_colophon_text', aboutColophonText);
+  setSetting('about_join_title', aboutJoinTitle);
+  setSetting('about_join_text', aboutJoinText);
   setSetting('contact_email', contactEmail);
 
-  logAudit(req.admin, 'update', 'about', null, aboutTitle, 'Memperbarui konten Halaman Tentang & Hak Cipta (/about)');
+  logAudit(req.admin, 'update', 'about', null, aboutTitle, 'Memperbarui konten Halaman Tentang, Hak Cipta & Gabung Jejaring (/about)');
 
   res.json({
     ok: true,
@@ -611,6 +780,8 @@ router.put('/about', requireAdmin, requireMaster, (req, res) => {
       about_copyright_box: aboutCopyrightBox,
       about_colophon_title: aboutColophonTitle,
       about_colophon_text: aboutColophonText,
+      about_join_title: aboutJoinTitle,
+      about_join_text: aboutJoinText,
       contact_email: contactEmail,
     },
     message: 'Konten Halaman Tentang & Hak Cipta (/about) berhasil diperbarui.',
@@ -714,8 +885,8 @@ router.get('/books', requireAdmin, (req, res) => {
     params.push(status);
   }
   if (q) {
-    conditions.push('(b.title LIKE ? OR b.author LIKE ? OR b.uploaded_by LIKE ?)');
-    params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+    conditions.push('(b.title LIKE ? OR b.author LIKE ? OR b.uploaded_by LIKE ? OR b.source_collective LIKE ? OR c.name LIKE ?)');
+    params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
 
   const whereSql = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -738,11 +909,17 @@ router.post('/books', requireAdmin, handleUpload, async (req, res) => {
   const coverFile = req.files?.cover?.[0];
 
   try {
-    const title = String(req.body?.title || '').trim();
-    const author = String(req.body?.author || '').trim();
+    const parsed = bookInputSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      if (bookFile) fs.unlinkSync(bookFile.path);
+      if (coverFile) fs.unlinkSync(coverFile.path);
+      return res.status(400).json({ error: formatZodError(parsed.error) });
+    }
+    const title = sanitizePlainText(parsed.data.title, 140);
+    const author = sanitizePlainText(parsed.data.author, 100);
     const categoryId = req.body?.category_id ? Number(req.body.category_id) : null;
-    const year = req.body?.year ? Number(req.body.year) : new Date().getFullYear();
-    const language = String(req.body?.language || 'id').trim().toLowerCase() || 'id';
+    const year = parsed.data.year ? Number(parsed.data.year) : new Date().getFullYear();
+    const language = sanitizePlainText(parsed.data.language || 'id', 10).toLowerCase() || 'id';
     const description = String(req.body?.description || '').trim();
     const sourceCollective = String(req.body?.source_collective || '').trim() || req.admin.name;
     const status = ['draft', 'publik', 'tersembunyi'].includes(req.body?.status) ? req.body.status : 'publik';
@@ -968,6 +1145,55 @@ router.patch('/books/:id/owner', requireAdmin, requireMaster, (req, res) => {
   });
 });
 
+// Master-only: Adjust or Reset Book Statistics (views, readers, downloads, shares) with Audit Log
+router.patch('/books/:id/stats', requireAdmin, requireMaster, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db
+    .prepare('SELECT id, title, views, readers, downloads, shares FROM books WHERE id = ?')
+    .get(id);
+  if (!existing) return res.status(404).json({ error: 'Buku tidak ditemukan.' });
+
+  const isReset = req.body?.reset === true || req.body?.reset === '1';
+  const parseNonNeg = (val, fallback) => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Math.floor(Number(val));
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+
+  const views = isReset ? 0 : parseNonNeg(req.body?.views, existing.views);
+  const readers = isReset ? 0 : parseNonNeg(req.body?.readers, existing.readers);
+  const downloads = isReset ? 0 : parseNonNeg(req.body?.downloads, existing.downloads);
+  const shares = isReset ? 0 : parseNonNeg(req.body?.shares, existing.shares);
+
+  if ([views, readers, downloads, shares].some((v) => v === null)) {
+    return res.status(400).json({ error: 'Nilai statistik harus berupa angka 0 atau lebih.' });
+  }
+
+  db.prepare(`
+    UPDATE books
+    SET views = ?, readers = ?, downloads = ?, shares = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(views, readers, downloads, shares, id);
+
+  if (isReset || readers === 0) {
+    db.prepare('DELETE FROM anonymous_stats_dedupe WHERE book_id = ?').run(id);
+  }
+
+  const detail = isReset
+    ? `Reset statistik buku ke 0 (sebelumnya: views ${existing.views}, readers ${existing.readers}, downloads ${existing.downloads}, shares ${existing.shares})`
+    : `Atur statistik buku: views ${existing.views}→${views}, readers ${existing.readers}→${readers}, downloads ${existing.downloads}→${downloads}, shares ${existing.shares}→${shares}`;
+
+  logAudit(req.admin, isReset ? 'reset_stats' : 'stats', 'book', id, existing.title, detail);
+  res.json({
+    ok: true,
+    id,
+    stats: { views, readers, downloads, shares },
+    message: isReset
+      ? `Statistik buku "${existing.title}" berhasil direset ke 0.`
+      : `Statistik buku "${existing.title}" berhasil diperbarui.`,
+  });
+});
+
 router.delete('/books/:id', requireAdmin, (req, res) => {
   const id = Number(req.params.id);
   const existing = db.prepare('SELECT id, title, file_path, cover_path, created_by FROM books WHERE id = ?').get(id);
@@ -1002,8 +1228,8 @@ router.get('/films', requireAdmin, (req, res) => {
     params.push(status);
   }
   if (q) {
-    conditions.push('(f.title LIKE ? OR f.director LIKE ? OR f.uploaded_by LIKE ?)');
-    params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+    conditions.push('(f.title LIKE ? OR f.alt_title LIKE ? OR f.director LIKE ? OR f.producer LIKE ? OR f.uploaded_by LIKE ? OR c.name LIKE ?)');
+    params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
 
   const whereSql = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -1022,20 +1248,26 @@ router.post('/films', requireAdmin, handleUpload, (req, res) => {
   const posterFile = req.files?.poster?.[0];
 
   try {
-    const title = String(req.body?.title || '').trim();
-    const altTitle = String(req.body?.alt_title || '').trim();
-    const youtubeUrl = String(req.body?.youtube_url || '').trim();
-    const youtubeId = extractYouTubeId(youtubeUrl);
+    const parsed = filmInputSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      if (posterFile) fs.unlinkSync(posterFile.path);
+      return res.status(400).json({ error: formatZodError(parsed.error) });
+    }
+    const title = sanitizePlainText(parsed.data.title, 140);
+    const altTitle = sanitizePlainText(parsed.data.alt_title || '', 140);
+    const ytParsed = parseOfficialYouTubeUrl(parsed.data.youtube_url);
+    const youtubeUrl = ytParsed ? ytParsed.canonicalUrl : '';
+    const youtubeId = ytParsed ? ytParsed.videoId : '';
     const categoryId = req.body?.category_id ? Number(req.body.category_id) : null;
-    const year = req.body?.year ? Number(req.body.year) : new Date().getFullYear();
-    const durationMinutes = req.body?.duration_minutes ? Number(req.body.duration_minutes) : null;
-    const country = String(req.body?.country || '').trim();
-    const language = String(req.body?.language || 'id').trim().toLowerCase() || 'id';
-    const director = String(req.body?.director || '').trim();
-    const producer = String(req.body?.producer || '').trim();
-    const synopsis = String(req.body?.synopsis || '').trim();
-    const crewNotes = String(req.body?.crew_notes || '').trim();
-    const status = ['draft', 'publik', 'tersembunyi'].includes(req.body?.status) ? req.body.status : 'publik';
+    const year = parsed.data.year ? Number(parsed.data.year) : new Date().getFullYear();
+    const durationMinutes = parsed.data.duration_minutes ? Number(parsed.data.duration_minutes) : null;
+    const country = sanitizePlainText(parsed.data.country || '', 60);
+    const language = sanitizePlainText(parsed.data.language || 'id', 10).toLowerCase() || 'id';
+    const director = sanitizePlainText(parsed.data.director || '', 100);
+    const producer = sanitizePlainText(parsed.data.producer || '', 100);
+    const synopsis = sanitizePlainText(parsed.data.synopsis || '', 4000);
+    const crewNotes = sanitizePlainText(parsed.data.crew_notes || '', 2000);
+    const status = parsed.data.status || 'publik';
 
     if (!title) {
       if (posterFile) fs.unlinkSync(posterFile.path);
@@ -1118,12 +1350,14 @@ router.put('/films/:id', requireAdmin, handleUpload, (req, res) => {
   try {
     const title = String(req.body?.title || existing.title).trim();
     const altTitle = req.body?.alt_title !== undefined ? String(req.body.alt_title).trim() : existing.alt_title;
-    const youtubeUrl = req.body?.youtube_url !== undefined ? String(req.body.youtube_url).trim() : existing.youtube_url;
-    const youtubeId = extractYouTubeId(youtubeUrl);
-    if (!youtubeId) {
+    const youtubeUrlRaw = req.body?.youtube_url !== undefined ? String(req.body.youtube_url).trim() : existing.youtube_url;
+    const ytParsed = parseOfficialYouTubeUrl(youtubeUrlRaw);
+    if (!ytParsed) {
       if (posterFile) fs.unlinkSync(posterFile.path);
-      return res.status(400).json({ error: 'Link YouTube tidak valid.' });
+      return res.status(400).json({ error: 'Link YouTube tidak valid. Hanya domain resmi youtube.com atau youtu.be yang diizinkan.' });
     }
+    const youtubeUrl = ytParsed.canonicalUrl;
+    const youtubeId = ytParsed.videoId;
 
     const categoryId =
       req.body?.category_id !== undefined ? (req.body.category_id ? Number(req.body.category_id) : null) : existing.category_id;
@@ -1227,6 +1461,76 @@ router.patch('/films/:id/owner', requireAdmin, requireMaster, (req, res) => {
   });
 });
 
+// Master-only: Adjust or Reset Film Statistics (views, shares) with Audit Log
+router.patch('/films/:id/stats', requireAdmin, requireMaster, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, title, views, shares FROM films WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Film tidak ditemukan.' });
+
+  const isReset = req.body?.reset === true || req.body?.reset === '1';
+  const parseNonNeg = (val, fallback) => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Math.floor(Number(val));
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+
+  const views = isReset ? 0 : parseNonNeg(req.body?.views, existing.views);
+  const shares = isReset ? 0 : parseNonNeg(req.body?.shares, existing.shares);
+
+  if ([views, shares].some((v) => v === null)) {
+    return res.status(400).json({ error: 'Nilai statistik harus berupa angka 0 atau lebih.' });
+  }
+
+  db.prepare(`
+    UPDATE films
+    SET views = ?, shares = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(views, shares, id);
+
+  const detail = isReset
+    ? `Reset statistik film ke 0 (sebelumnya: views ${existing.views}, shares ${existing.shares})`
+    : `Atur statistik film: views ${existing.views}→${views}, shares ${existing.shares}→${shares}`;
+
+  logAudit(req.admin, isReset ? 'reset_stats' : 'stats', 'film', id, existing.title, detail);
+  res.json({
+    ok: true,
+    id,
+    stats: { views, shares },
+    message: isReset
+      ? `Statistik film "${existing.title}" berhasil direset ke 0.`
+      : `Statistik film "${existing.title}" berhasil diperbarui.`,
+  });
+});
+
+// Master-only: Bulk Reset Statistics (all | books | films) with Audit Log
+router.post('/stats/reset-all', requireAdmin, requireMaster, (req, res) => {
+  const target = ['books', 'films', 'all'].includes(req.body?.target) ? req.body.target : 'all';
+
+  const prevBooks = db
+    .prepare('SELECT COALESCE(SUM(views),0) AS v, COALESCE(SUM(readers),0) AS r, COALESCE(SUM(downloads),0) AS d FROM books')
+    .get();
+  const prevFilms = db.prepare('SELECT COALESCE(SUM(views),0) AS v FROM films').get();
+
+  if (target === 'books' || target === 'all') {
+    db.prepare(`UPDATE books SET views = 0, readers = 0, downloads = 0, shares = 0, updated_at = datetime('now')`).run();
+    db.prepare('DELETE FROM anonymous_stats_dedupe').run();
+  }
+  if (target === 'films' || target === 'all') {
+    db.prepare(`UPDATE films SET views = 0, shares = 0, updated_at = datetime('now')`).run();
+  }
+
+  const label =
+    target === 'books' ? 'Semua Buku' : target === 'films' ? 'Semua Film' : 'Semua Buku & Film';
+  const detail = `Reset massal statistik (${label}) ke 0 — sebelumnya: buku(views=${prevBooks.v}, readers=${prevBooks.r}, downloads=${prevBooks.d}), film(views=${prevFilms.v})`;
+
+  logAudit(req.admin, 'reset_stats', 'system', null, `Reset Statistik (${label})`, detail);
+  res.json({
+    ok: true,
+    target,
+    message: `Statistik ${label} berhasil direset ke 0 dan tercatat di Log Aktivitas.`,
+  });
+});
+
 router.delete('/films/:id', requireAdmin, (req, res) => {
   const id = Number(req.params.id);
   const existing = db.prepare('SELECT id, title, poster_path, created_by FROM films WHERE id = ?').get(id);
@@ -1246,11 +1550,13 @@ router.delete('/films/:id', requireAdmin, (req, res) => {
 // ==========================================
 
 router.post('/categories', requireAdmin, requireMaster, (req, res) => {
-  const name = String(req.body?.name || '').trim();
-  const nameEn = String(req.body?.name_en || name).trim();
-  const type = req.body?.type === 'film' ? 'film' : 'book';
-  const description = String(req.body?.description || '').trim();
-  const descriptionEn = String(req.body?.description_en || description).trim();
+  const parsed = categoryInputSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: formatZodError(parsed.error) });
+  const name = sanitizePlainText(parsed.data.name, 50);
+  const nameEn = sanitizePlainText(parsed.data.name_en || name, 50);
+  const type = parsed.data.type === 'film' ? 'film' : 'book';
+  const description = sanitizePlainText(parsed.data.description || '', 400);
+  const descriptionEn = sanitizePlainText(parsed.data.description_en || description, 400);
 
   if (!name) return res.status(400).json({ error: 'Nama kategori wajib diisi.' });
   const slug = uniqueCategorySlug(type === 'film' ? `${name} film` : name);
@@ -1318,7 +1624,7 @@ router.delete('/categories/:id', requireAdmin, requireMaster, (req, res) => {
 
 router.get('/accounts', requireAdmin, requireMaster, (_req, res) => {
   const accounts = db.prepare(`
-    SELECT a.id, a.email, a.name, a.role, a.is_active, a.avatar_path, a.bio, a.totp_enabled, a.created_at,
+    SELECT a.id, a.email, a.name, a.role, a.is_active, a.avatar_path, a.bio, a.instagram_url, a.threads_url, a.totp_enabled, a.created_at,
       (SELECT COUNT(*) FROM books b WHERE b.created_by = a.id) AS books_uploaded,
       (SELECT COUNT(*) FROM films f WHERE f.created_by = a.id) AS films_uploaded
     FROM admins a
@@ -1388,12 +1694,27 @@ router.put('/accounts/:id', requireAdmin, requireMaster, handleUpload, (req, res
   }
   const bio = bioRaw.slice(0, 250);
 
+  const igRaw = req.body?.instagram_url !== undefined ? req.body.instagram_url : existing.instagram_url || '';
+  const thRaw = req.body?.threads_url !== undefined ? req.body.threads_url : existing.threads_url || '';
+  const igCheck = normalizeSocialUrl(igRaw, 'instagram');
+  if (!igCheck.ok) {
+    if (avatarFile) fs.unlinkSync(avatarFile.path);
+    return res.status(400).json({ error: igCheck.error });
+  }
+  const thCheck = normalizeSocialUrl(thRaw, 'threads');
+  if (!thCheck.ok) {
+    if (avatarFile) fs.unlinkSync(avatarFile.path);
+    return res.status(400).json({ error: thCheck.error });
+  }
+  const instagramUrl = igCheck.url;
+  const threadsUrl = thCheck.url;
+
   if (newPassword) {
-    db.prepare('UPDATE admins SET name = ?, email = ?, role = ?, avatar_path = ?, bio = ?, password_hash = ? WHERE id = ?')
-      .run(name, email, role, avatarPath, bio, hashPassword(newPassword), id);
+    db.prepare('UPDATE admins SET name = ?, email = ?, role = ?, avatar_path = ?, bio = ?, instagram_url = ?, threads_url = ?, password_hash = ? WHERE id = ?')
+      .run(name, email, role, avatarPath, bio, instagramUrl, threadsUrl, hashPassword(newPassword), id);
   } else {
-    db.prepare('UPDATE admins SET name = ?, email = ?, role = ?, avatar_path = ?, bio = ? WHERE id = ?')
-      .run(name, email, role, avatarPath, bio, id);
+    db.prepare('UPDATE admins SET name = ?, email = ?, role = ?, avatar_path = ?, bio = ?, instagram_url = ?, threads_url = ? WHERE id = ?')
+      .run(name, email, role, avatarPath, bio, instagramUrl, threadsUrl, id);
   }
 
   if (name !== existing.name) {
@@ -1403,16 +1724,18 @@ router.put('/accounts/:id', requireAdmin, requireMaster, handleUpload, (req, res
 
   logAudit(req.admin, 'update', 'admin', id, `${name} (${email})`, `Edit akun (${role}${newPassword ? ', ganti password' : ''})`);
   const updated = db
-    .prepare('SELECT id, email, name, role, is_active, avatar_path, bio, totp_enabled, created_at FROM admins WHERE id = ?')
+    .prepare('SELECT id, email, name, role, is_active, avatar_path, bio, instagram_url, threads_url, totp_enabled, created_at FROM admins WHERE id = ?')
     .get(id);
   res.json({ ok: true, account: updated, message: `Data akun ${name} berhasil diperbarui.` });
 });
 
 router.post('/accounts', requireAdmin, requireMaster, (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const name = String(req.body?.name || '').trim();
+  const parsed = accountInputSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: formatZodError(parsed.error) });
+  const email = parsed.data.email.toLowerCase();
+  const name = sanitizePlainText(parsed.data.name, 60);
   const password = String(req.body?.password || '');
-  const role = req.body?.role === 'master' ? 'master' : 'child';
+  const role = parsed.data.role === 'master' ? 'master' : 'child';
 
   if (!email || !name) {
     return res.status(400).json({ error: 'Nama komunitas dan email wajib diisi.' });

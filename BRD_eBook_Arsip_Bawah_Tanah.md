@@ -4,7 +4,7 @@
 | Atribut | Keterangan |
 |---|---|
 | Nomor Dokumen | BRD-PUSJAR-2026-001 |
-| Versi | 2.4 (Estetika Zine, Cetak Cukil & Arsip Perpustakaan Jalanan) |
+| Versi | 2.5 (Pre-Deployment Security Hardening, Performance & Split-Screen Login) |
 | Tanggal | 8 Desember 2026 |
 | Vendor | Inside Job – Creative & Technology Studio |
 | Klien | Kolektif arsip (perpustakaan jalanan, taman baca, kolektif, dan kombatan) |
@@ -51,7 +51,7 @@ Pengunjung publik dapat membaca seluruh buku, menonton seluruh film, menelusuri 
 ### 3.1 Beranda Buku (`/`)
 - Menampilkan **seluruh katalog buku publik** dalam satu grid responsif yang rapi dengan sampul, judul, penulis, kategori, bahasa, dan statistik (views & readers).
 - **Buku Berbintang (`★`) Pilihan Admin:** buku yang diberi bintang oleh Master Admin di tab **Kontrol Beranda** otomatis tampil di **posisi paling depan** katalog sesuai urutan yang ditentukan, lengkap dengan lencana bintang emas (`★`) di sudut sampul (berlaku pula untuk **Film Berbintang `★`** di halaman `/film`).
-- Filter kategori cepat (*pill strip*) mengikuti **urutan kustom** yang diatur oleh Master Admin.
+- Filter kategori cepat (*pill strip*) mengikuti **urutan kustom** yang diatur oleh Master Admin, menampilkan maksimal **15 kategori teratas** + tombol **`+ Lainnya (N) ▾`** yang membuka *popover* pencarian kategori instan sehingga tetap rapi meski kategori bertambah hingga puluhan/ratusan.
 - Opsi urutkan untuk koleksi non-bintang: terbaru, terpopuler (jumlah dilihat), abjad (A–Z) — dengan urutan default yang dapat diatur Master Admin — serta paginasi.
 - Banner **Lanjutkan Membaca** otomatis dari penanda halaman terakhir di perangkat pengguna.
 
@@ -61,8 +61,8 @@ Pengunjung publik dapat membaca seluruh buku, menonton seluruh film, menelusuri 
 - Hasil pencarian buku menampilkan **cuplikan teks yang cocok** dengan penanda sorot (`<mark>`).
 
 ### 3.3 Koleksi / Kategori (`/koleksi`)
-- Halaman daftar kategori **Buku** (Teori, Sejarah, Sastra Perlawanan, Panduan Organisasi, Zine, Dokumentasi, dll.) dan genre **Film** (Dokumenter, Fiksi Independen, Arsip Sejarah, Video Seni & Zine, Diskusi & Orasi, dll.).
-- Setiap kategori menampilkan jumlah konten publik dan halaman detail daftar buku/film di dalamnya.
+- Halaman daftar kategori **Buku** (Teori, Sejarah, Sastra Perlawanan, Panduan Organisasi, Zine, Dokumentasi, dll.) dan genre **Film** (Dokumenter, Fiksi Independen, Arsip Sejarah, Video Seni & Zine, Diskusi & Orasi, dll.) dilengkapi **kotak pencarian kategori instan** (mencakup seluruh kategori) serta **paginasi otomatis per 16 kartu** (grid 4×4) yang terpisah antara Kategori Buku dan Genre Film dan hanya muncul saat jumlah kategori melebihi 16.
+- Setiap kategori menampilkan jumlah konten publik serta halaman detail `/koleksi/:slug` dengan paginasi daftar buku/film **per 12 item** dan *smooth scroll* langsung ke area katalog.
 
 ### 3.4 Halaman Publik Kolektif (`/kolektif`) & Halaman Tentang / Hak Cipta (`/about`)
 - **Menu publik `Kolektif`** (tanpa login) menampilkan direktori seluruh kolektif pengelola (`master` & `child`) beserta logo/avatar, jumlah buku, jumlah film, dan total views (tanpa mengekspos email/data sensitif). Akun **Master** selalu disematkan (*pinned*) di urutan paling pertama, diikuti kolektif lainnya yang diurutkan otomatis berdasarkan **total dilihat (`views`) terbanyak**.
@@ -82,7 +82,7 @@ Pengunjung publik dapat membaca seluruh buku, menonton seluruh film, menelusuri 
   - **Penanda halaman terakhir dibaca** tersimpan di perangkat (`localStorage`) dan dapat diakses kembali lewat **Pustaka Saya (`/pustaka`)**.
 
 ### 3.6 Katalog Film, Detail Film & Pemutar Sinema Kustom (`/film`, `/film/:slug`, `/film/:slug/tonton`)
-- **Katalog Film (`/film`):** grid poster film dengan badge **Tahun Rilis** (kiri atas), **Durasi** (kanan bawah, mis. `98 menit`), judul, sutradara, negara, jumlah dilihat, pencarian, filter genre/tahun/kontributor, urutkan, dan paginasi.
+- **Katalog Film (`/film`):** grid 4 kolom poster 16:9 dengan badge **Tahun Rilis**, **Durasi**, dan **Genre**, judul serif, sutradara/kolektif, jumlah dilihat, bar pencarian ringkas 1 baris dengan panel **Filter Lanjutan & Urutan** (*collapsible drawer* untuk genre, tahun, kontributor, urutan, serta tombol **Reset Filter**), *pill strip* genre cepat, bilah info katalog (`Menampilkan X–Y dari Z film` & chip `Urutan • Hal. X/Y`), dan paginasi.
 - **Detail Film (`/film/:slug`):** header latar poster atmosferik, badge kategori, kredit *Koleksi dari*, judul & judul alternatif, sutradara & produser, metadata ikon (tahun, durasi, negara, bahasa, views), tombol besar **Tonton Film**, Bagikan, tab **Info / Sinopsis** & **Kru & Produksi**, serta film terkait.
 - **Pemutar Film Layar Penuh (`/film/:slug/tonton`):** mode sinema gelap *full-viewport* menggunakan **YouTube IFrame Player API** (`youtube-nocookie.com`) dengan **bar kontrol kustom** (Play/Pause, Mundur 10 detik, Maju 10 detik, Volume Mute + Slider, timeline scrubber merah + timestamp berjalan/total, Kecepatan Putar `0.5x–2x`, Fullscreen, auto-hide kontrol saat diam) dan otomatis mencatat `+1 views`.
 
@@ -96,20 +96,21 @@ Pengunjung publik dapat membaca seluruh buku, menonton seluruh film, menelusuri 
 - **Kebijakan Password Kuat:** wajib minimal 8 karakter dengan kombinasi huruf besar, huruf kecil, angka, dan karakter spesial (contoh: `Kolektif2026!`).
 - **2FA TOTP (RFC 6238):** kompatibel dengan Google Authenticator, Microsoft Authenticator, Aegis, Authy, dan Bitwarden.
 - **Pemulihan Password** & **Ganti Password Mandiri** (untuk `master` maupun `child`).
-- **Edit Profil Akun Mandiri & Batasan Input:** baik `master` maupun `child` dapat mengubah nama komunitas/pengelola (maks. 60 karakter), email/username (maks. 100 karakter), bio kolektif (maks. 250 karakter), dan logo/foto profil (otomatis menyinkronkan kredit *"Koleksi dari"*). Seluruh form juga menerapkan `maxlength` & proteksi CSS `overflow-wrap: anywhere` agar input panjang tidak merusak tata letak kontainer.
+- **Edit Profil Akun Mandiri & Batasan Input:** baik `master` maupun `child` dapat mengubah nama komunitas/pengelola (maks. 60 karakter), email/username (maks. 100 karakter), bio kolektif (maks. 250 karakter), **tautan profil Instagram & Threads** (tervalidasi domain resmi `instagram.com` & `threads.net/.com` dan tampil sebagai tombol tautan di halaman `/kolektif/:nama`), serta logo/foto profil (otomatis menyinkronkan kredit *"Koleksi dari"*). Seluruh form juga menerapkan `maxlength` & proteksi CSS `overflow-wrap: anywhere` agar input panjang tidak merusak tata letak kontainer.
 - **Dialog Modal Kustom:** seluruh konfirmasi hapus dan reset password menggunakan modal responsif di tengah layar (bukan `window.alert/prompt/confirm` bawaan browser).
 
 ### 3.9 Alur CMS Terpadu (`+ Tambah Koleksi`), Editor Gambar & Kontrol Penuh Master
-- **`+ Tambah Koleksi`:** memilih tipe konten **Buku (PDF/EPUB)** atau **Film (Link YouTube)** — untuk Film otomatis mengekstrak *YouTube Video ID* (`watch?v=`, `youtu.be/`, `embed/`, `shorts/`) dan memakai thumbnail YouTube otomatis bila poster tidak diunggah.
+- **`+ Tambah Koleksi`:** memilih tipe konten **Buku (PDF/EPUB)** atau **Film (Link YouTube)** — untuk **Buku PDF**, bila kolom sampul dikosongkan sistem otomatis mengekstrak **Halaman 1 PDF** sebagai gambar sampul JPEG lengkap dengan pratinjau instan sebelum diunggah (pengguna tetap dapat menggantinya kapan saja lewat *Choose File*, sementara untuk EPUB tanpa sampul tetap menggunakan *fallback* sampul tipografi SVG). Untuk **Film**, sistem otomatis mengekstrak *YouTube Video ID* (`watch?v=`, `youtu.be/`, `embed/`, `shorts/`) dan memakai thumbnail YouTube otomatis bila poster tidak diunggah.
 - **Editor Gambar Interaktif (*Crop, Zoom, Rotate, Flip, Filter, Adjust*):** otomatis muncul pada setiap upload gambar (Sampul Buku `7:10`, Poster Film `16:10`, Logo/Avatar Profil `1:1 Lingkaran`, Logo Website `1:1`) berbasis HTML5 Canvas sebelum diunggah.
 - **Isolasi Kepemilikan `child`:** akun `child` hanya melihat dan mengelola **buku dan film yang diunggahnya sendiri**; upaya mengedit/menghapus konten akun lain atau mengakses endpoint khusus `master` ditolak dengan **`403 Forbidden`**.
 - **Fitur Eksklusif `master`:**
   - **Kelola Kategori & Urutan:** tambah, edit, hapus, serta ubah susunan urutan kategori Buku & Film (*drag & drop* maupun tombol `↑ / ↓`).
   - **Kelola Admin (`child`) & Pemindahan Pengunggah:** buat akun baru, edit profil/role/avatar/password, reset password, aktifkan/nonaktifkan status akun, hapus akun (tanpa menghapus buku/film yang pernah diunggahnya), serta **memindahkan kepemilikan pengunggah (`created_by` & `uploaded_by`)** buku maupun film ke akun `child`/`master` lain langsung dari kolom **Pengunggah** pada tabel Kelola Buku & Kelola Film (tercatat di Audit Log dan otomatis menyinkronkan profil `/kolektif`).
-  - **Tampilan Header, Hero, Footer & SEO:** edit Nama Website, Tagline, Logo Header/Favicon, Warna Aksen, Banner Pengumuman Atas, visibilitas Pencarian & Menu Navigasi, Judul/Deskripsi Footer (ID & EN), Kolofon/Hak Cipta, Tautan Footer kustom, Teks Hero Beranda & Film, serta Meta Deskripsi SEO secara *live* tanpa ubah kode.
+  - **Tampilan Header, Hero, Footer & SEO:** edit Nama Website, Tagline, Logo Header/Favicon, Warna Aksen, Banner Pengumuman Atas, visibilitas Pencarian, tombol **Portal Pengelola**, & Menu Navigasi; edit **Footer 3 Kolom Zine** (Judul, Subjudul ID/EN, Manifesto ID/EN, **Teks Stempel/Badge Manifesto ID/EN**, Teks Kredit Bottom Bar ID/EN, toggle **Pita Grafis Linocut** & **3 Kartu Statistik Live**, serta Tautan Tambahan); edit Teks Hero Beranda & Film serta Meta Deskripsi SEO secara *live* tanpa ubah kode.
   - **Kontrol Beranda (`Home Control`):** tab CMS khusus Master Admin untuk memberi **bintang (`★`)** dan mengatur urutan **Buku** maupun **Film** unggulan agar otomatis tampil paling depan di katalog Beranda Buku (`/`) dan Katalog Film (`/film`) dengan lencana bintang emas, serta mengatur urutan default koleksi lainnya.
   - **Halaman Tentang (`/about`):** tab CMS khusus bagi Master Admin untuk mengedit judul, pengantar, paragraf profil platform, judul & isi kotak pernyataan **Hak Cipta & Koreksi**, teks kolofon non-komersial, serta alamat email redaksi langsung dari dashboard.
-  - **Log Aktivitas (Audit Log):** mencatat riwayat siapa menambah, mengubah, atau menghapus buku, film, kategori, akun, halaman tentang, dan tampilan.
+  - **Kontrol & Reset Statistik (Khusus Master):** mengatur angka `views`, `readers`, `downloads`, dan `shares` per buku/film maupun mereset statistik massal ke `0` (sebelum *go-live* produksi, termasuk mengosongkan `anonymous_stats_dedupe`), dengan pencatatan otomatis angka sebelum → sesudah di **Log Aktivitas**.
+  - **Log Aktivitas (Audit Log):** mencatat riwayat siapa menambah, mengubah, memindahkan pengunggah, mengatur/mereset statistik, atau menghapus buku, film, kategori, akun, halaman tentang, dan tampilan.
   - **Pengaturan Batas Upload & Backup JSON.**
 
 ---
@@ -120,7 +121,8 @@ Pengunjung publik dapat membaca seluruh buku, menonton seluruh film, menelusuri 
 |---|---|
 | Responsivitas | Tampilan optimal di mobile (≥360px), tablet, dan desktop widescreen (`max-width: min(1520px, 95vw)`) |
 | Performa | Beranda < 3 detik pada 4G; Flipbook membuka halaman aktif instan lewat lazy loading `±2` |
-| Keamanan | HTTPS, Helmet CSP + `Referrer-Policy: strict-origin-when-cross-origin`, proteksi SQL injection/XSS, rate limiting login, bcrypt, 2FA TOTP, RBAC strict `403` |
+| Keamanan | HTTPS, Helmet CSP + `Referrer-Policy: strict-origin-when-cross-origin`, CORS ketat berbasis `ALLOWED_ORIGINS` (`.env`), proteksi CSRF (`Origin`/`Referer` guard), validasi skema **Zod** + sanitasi XSS + validasi domain resmi YouTube, **Magic Bytes file signature check** (PDF/EPUB maks. 50 MB, JPG/PNG/WebP maks. 5 MB) + nama file acak **UUID**, SQLite *Parameterized Queries* 100%, rate limiting ketat (`10/15m` login, `40/15m` upload, `200/15m` API publik), bcrypt, 2FA TOTP, RBAC strict `403`, dan *Global Error Handler* production tanpa *stack trace* |
+| Optimasi & Performa | Kompresi Gzip (`compression`), `Cache-Control` statis (hingga 7 hari), composite SQLite indexes (`books`, `films`, `audit_logs`), serta skrip uji beban lokal `npm run test:perf` |
 | Privasi | Tanpa akun wajib bagi pembaca; statistik `readers` anonim berbasis hash harian |
 | Ketersediaan | Uptime ≥ 99% |
 | Aksesibilitas | WCAG 2.1 AA, dukungan screen reader, kontras memadai pada mode malam & terang, Read Aloud TTS |
@@ -145,12 +147,13 @@ Pengunjung publik dapat membaca seluruh buku, menonton seluruh film, menelusuri 
 - **Prinsip:** estetika otentik **Zine, Cetak Cukil (*Woodcut Print*), & Arsip Perpustakaan Jalanan** — tanpa elemen SaaS generik (tanpa *soft blur shadow* dan tanpa *rounded* besar). Sudut tajam `0px–2px`, garis pembatas tinta padat `1.5px solid #141413`, dan *hard offset print shadow* (`4px 4px 0px #141413`) pada kartu serta tombol interaktif.
 - **Palet Warna & Tekstur Kertas:**
   - **Mode Terang:** kertas arsip hangat (`#F4F1EA`) dengan lapisan *SVG fractalNoise paper-grain* halus di seluruh viewport, tinta hitam mentah (`#141413`), **Woodcut Terracotta (`#B24A34`)** dengan teks `#F4F1EA` untuk aksi utama, dan **Archival Olive Green (`#2E3F35`)** untuk tombol Film.
-  - **Mode Malam:** *Deep Charcoal Ink* (`#161513`), kartu/input (`#201E1B`), teks utama (`#F4F1EA`), metadata (`#A8A296`), border struktural (`1.5px solid #3D3A34`), Terracotta (`#C8533B`), Olive (`#3D5245`), dan offset shadow `#0A0A09`.
+  - **Mode Malam (*Warm Editorial Charcoal*):** latar utama arang hangat (`#171513`), permukaan kartu/header/footer (`#221F1C`), teks utama krem kertas hangat (`#F2ECE1`), teks sekunder pasir hangat (`#ABA093`), judul seksi oker hangat (`#DDA142`), garis tepi tegas (`#3D3731`), aksen terakota hangat (`#C94F36`), hijau zaitun lembut (`#7F9669`), offset shadow `#0D0C0B`, serta tombol toggle tema aktif ber-aksen oker (`#382F24` + border `#DDA142`).
 - **Tipografi:** *condensed woodblock display* (`Oswald`) untuk judul utama, serif editorial kontras tinggi (`Fraunces`) untuk teks bacaan, dan *typewriter monospace* (`Space Mono`) untuk metadata, lencana, tombol, dan nomor indeks arsip.
-- **Hero Asimetris, Print Plate & Indeks Ledger:** hanya satu kolom pencarian di top navbar (bergaris tinta tajam `1.5px`); ilustrasi cukil hero ([hero-illustration-clean.jpg](/assets/hero-illustration-clean.jpg)) dipotong bersih tanpa sisa teks — di Mode Terang menyatu langsung ke kanvas `#F4F1EA` (`mix-blend-mode: multiply; filter: brightness(1.07) contrast(1.14)`), sedangkan di Mode Malam tampil sebagai **pelat cetak arsip fisik** bermatte `#F4F1EA` (`padding: 14px`, border `1.5px solid #F4F1EA`, shadow `6px 6px 0px #0A0A09`, caption `PLATE 01 // CETAK CUKIL COLLECTIVE`). Statistik tampil sebagai **strip indeks buku induk perpustakaan (*Library Stamp Ledger*)** selebar penuh dengan sekat vertikal `1.5px`.
+- **Hero Asimetris, Halaman Sekunder Editorial & Indeks Ledger:** hanya satu kolom pencarian di top navbar; seluruh halaman utama (**Beranda**, **`/film`** dengan kotak *Statistik Sinema* + kartu 16:9, **`/koleksi`** dengan *Indeks Tematik* + kartu garis atas terakota `[01]`, **`/kolektif`** dengan pencarian & filter urutan instan + kartu seragam `line-clamp-3`, **`/kolektif/:nama`** 2-kolom asimetris, **`/about`** dengan stempel *Non-Komersial* + garis kiri terakota, **`/pustaka`** dengan ringkasan lokal + tab *Sedang Dibaca / Tersimpan* + progress bar, serta **`/admin/login`** split-screen adaptif tema) diselaraskan dalam gaya cetak cukil di Light Mode maupun Warm Editorial Charcoal Dark Mode. Statistik beranda tampil sebagai **strip indeks buku induk perpustakaan (*Library Stamp Ledger*)** selebar penuh dengan sekat vertikal `1.5px`.
 - **Alur end-to-end:** Beranda/Film → Detail → Baca 3D Flipbook / Tonton Sinema (≤ 2–3 klik, tanpa login).
 - **Animasi GSAP + ScrollTrigger:** dibundel lokal di `/vendor/gsap/` menggunakan **`gsap.context()`** (siklus pembersihan `ctx.revert()` pada setiap perpindahan rute SPA, setara native Vanilla JS dari `useGSAP`), mencakup *staggered hero reveal*, *ledger count-up*, *floating* cukil halus, *ScrollTrigger batch reveal* di setiap halaman, dan *scroll progress bar* atas.
-- **Ikon & Interaksi:** ikon tegas (`stroke-width 2.2–2.6`), tooltip instan di toolbar Flipbook, modal dialog kustom di tengah layar, dan editor gambar interaktif.
+- **Header & Footer Editorial Zine:** Header atas bergaya cetak cukil dengan logo emblem, kotak pencarian ber-border tinta + tombol cari Terracotta (`#B23B24`), menu navigasi ber-ikon mikro (`Buku`, `Film`, `Koleksi`, `Kolektif`, `Tentang`, `Pustaka Saya`) dengan penanda aktif garis sapuan *hand-printed* Terracotta, switcher `[ID/EN]`, tema, serta tautan `Portal Pengelola`; otomatis berubah menjadi header mobile kompak (`☰` burger menu + logo + `🔍` laci pencarian) di layar `< 1024px`. Footer dilengkapi pita grafis *linocut* di batas atas (simpul jejaring, pita film, buku terbuka), layout **3 kolom proporsional (`5 : 3 : 4`)** (*Identitas & Manifesto*, *Jelajahi*, *Jejaring Kami* dengan 3 kartu statistik *live* dari SQLite + sakelar tema 2-sisi), serta *bottom bar* penutup.
+- **Ikon, Kursor Cukil & Jejak Kursor:** ikon tegas (`stroke-width 2.2–2.6`), **kursor kustom cukil Pustaka Jaringan** (`32×32px` transparan di `/cursors/cursor-default.png` & `/cursors/cursor-pointer.png`), **Custom Cursor Trail** berbasis HTML5 `<canvas>` 60fps ([cursor-trail.js](public/js/cursor-trail.js), 6 ikon cetak cukil: Buku Mini, Simpul Jejaring, Pita Film, Daun Zaitun, Serpihan Kertas, Percikan Cahaya; maks. 20 partikel aktif; *distance threshold* 46px; adaptif Dark Mode; aktif di seluruh halaman platform termasuk publik, login, dashboard Admin CMS, dan pembaca; otomatis nonaktif di layar sentuh & `prefers-reduced-motion`), tooltip instan di toolbar Flipbook, modal dialog kustom di tengah layar, dan editor gambar interaktif.
 
 ---
 

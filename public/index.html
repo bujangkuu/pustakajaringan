@@ -31,20 +31,25 @@
 
   <header class="topbar" id="topbar" role="banner">
     <div class="topbar-inner container">
+      <!-- Mobile Hamburger Button (< 1024px) -->
+      <button type="button" class="icon-btn mobile-menu-btn" id="mobile-menu-toggle" aria-label="Buka menu navigasi" aria-expanded="false" aria-controls="mobile-nav-drawer">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+
       <a href="/" class="brand" data-link aria-label="Pustaka Jaringan Beranda">
         <span class="brand-mark has-logo" aria-hidden="true">
           <img class="brand-img-light" src="/assets/logo-pustaka-jaringan.jpg" alt="Logo Pustaka Jaringan">
           <img class="brand-img-dark" src="/assets/logo-pustaka-jaringan-dark.jpg" alt="Logo Pustaka Jaringan">
         </span>
         <span class="brand-text">
-          <strong>Pustaka Jaringan</strong>
-          <small data-i18n="brandTagline">Arsip Digital Jejaring Perpustakaan Jalanan</small>
+          <strong>PUSTAKA JARINGAN</strong>
+          <small data-i18n="brandTagline">ARSIP DIGITAL JEJARING PERPUSTAKAAN JALANAN</small>
         </span>
       </a>
 
       <form class="topbar-search" id="global-search-form" role="search" aria-label="Cari buku dan film">
         <span class="search-icon" aria-hidden="true">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         </span>
         <input
           type="search"
@@ -52,28 +57,95 @@
           name="q"
           maxlength="120"
           autocomplete="off"
-          placeholder="Cari buku, film, penulis, atau sutradara..."
+          placeholder="Cari buku, zine, film dokumenter, kolektif, penulis..."
           data-i18n-placeholder="searchPlaceholder"
-          aria-label="Cari buku, film, penulis, atau sutradara"
+          aria-label="Cari buku, zine, film dokumenter, kolektif, penulis"
         >
-        <button type="submit" class="sr-only">Cari</button>
+        <button type="submit" class="topbar-search-submit" aria-label="Cari" title="Cari">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </button>
       </form>
 
       <nav class="topbar-nav" aria-label="Navigasi utama">
-        <a href="/" data-link data-nav="home" data-i18n="navBooks">Buku</a>
-        <a href="/film" data-link data-nav="films" data-i18n="navFilms">Film</a>
-        <a href="/koleksi" data-link data-nav="collections" data-i18n="navCollections">Koleksi</a>
-        <a href="/kolektif" data-link data-nav="collectives" data-i18n="navCollectives">Kolektif</a>
-        <a href="/about" data-link data-nav="about" data-i18n="navAbout">Tentang</a>
-        <a href="/pustaka" data-link data-nav="library" data-i18n="navLibrary">Pustaka Saya</a>
+        <a href="/" data-link data-nav="home">
+          <span data-i18n="navBooks">Buku</span>
+          <svg class="nav-micro-icon nav-ico-terra" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+        </a>
+        <a href="/film" data-link data-nav="films">
+          <span data-i18n="navFilms">Film</span>
+          <svg class="nav-micro-icon nav-ico-olive" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="1"/><path d="M7 4v16"/><path d="M17 4v16"/><path d="M2 9h5"/><path d="M17 9h5"/><path d="M2 15h5"/><path d="M17 15h5"/></svg>
+        </a>
+        <a href="/koleksi" data-link data-nav="collections">
+          <span data-i18n="navCollections">Koleksi</span>
+          <svg class="nav-micro-icon nav-ico-ochre" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+        </a>
+        <a href="/kolektif" data-link data-nav="collectives">
+          <span data-i18n="navCollectives">Kolektif</span>
+          <svg class="nav-micro-icon nav-ico-terra" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5 11 15.8"/><path d="M16 7.5 13 15.8"/><path d="M8.5 6h7"/></svg>
+        </a>
+        <a href="/about" data-link data-nav="about">
+          <span data-i18n="navAbout">Tentang</span>
+          <svg class="nav-micro-icon nav-ico-olive" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+        </a>
+        <a href="/pustaka" data-link data-nav="library">
+          <span data-i18n="navLibrary">Pustaka Saya</span>
+          <svg class="nav-micro-icon nav-ico-terra" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
+        </a>
       </nav>
 
       <div class="topbar-actions">
         <button type="button" class="icon-btn lang-btn" id="lang-toggle" title="Ubah bahasa / Switch language" aria-label="Ubah bahasa">ID</button>
         <button type="button" class="icon-btn" id="theme-toggle" title="Mode Malam / Terang" aria-label="Ubah mode tampilan">
-          <svg id="theme-icon-sun" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v2.5"/><path d="M12 19.5V22"/><path d="m4.93 4.93 1.77 1.77"/><path d="m17.3 17.3 1.77 1.77"/><path d="M2 12h2.5"/><path d="M19.5 12H22"/><path d="m6.7 17.3-1.77 1.77"/><path d="m19.07 4.93-1.77 1.77"/></svg>
-          <svg id="theme-icon-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6.5 6.5 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="currentColor"/></svg>
+          <svg id="theme-icon-sun" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v2.5"/><path d="M12 19.5V22"/><path d="m4.93 4.93 1.77 1.77"/><path d="m17.3 17.3 1.77 1.77"/><path d="M2 12h2.5"/><path d="M19.5 12H22"/><path d="m6.7 17.3-1.77 1.77"/><path d="m19.07 4.93-1.77 1.77"/></svg>
+          <svg id="theme-icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6.5 6.5 0 0 0 9 9 9 9 0 1 1-9-9Z" fill="currentColor"/></svg>
         </button>
+        <a href="/admin/login" data-link data-nav="admin" class="topbar-portal-pill" title="Portal Pengelola CMS">
+          <span data-i18n="navAdmin">Portal Pengelola</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </a>
+        <!-- Mobile Search Toggle Button (< 1024px) -->
+        <button type="button" class="icon-btn mobile-search-btn" id="mobile-search-toggle" aria-label="Buka pencarian" aria-expanded="false" aria-controls="mobile-search-drawer">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile Search Drawer (< 1024px) -->
+    <div class="mobile-search-drawer hidden" id="mobile-search-drawer">
+      <div class="container">
+        <form class="mobile-search-form" id="mobile-search-form" role="search">
+          <input
+            type="search"
+            id="mobile-search-input"
+            name="q"
+            maxlength="120"
+            autocomplete="off"
+            placeholder="Cari buku, zine, film dokumenter, kolektif, penulis..."
+            data-i18n-placeholder="searchPlaceholder"
+          >
+          <button type="submit" class="topbar-search-submit" aria-label="Cari">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Mobile Navigation Drawer (< 1024px) -->
+    <div class="mobile-nav-drawer hidden" id="mobile-nav-drawer" aria-label="Menu navigasi seluler">
+      <div class="container mobile-nav-inner">
+        <div class="mobile-nav-links">
+          <a href="/" data-link data-nav="home"><span data-i18n="navBooks">Buku</span></a>
+          <a href="/film" data-link data-nav="films"><span data-i18n="navFilms">Film</span></a>
+          <a href="/koleksi" data-link data-nav="collections"><span data-i18n="navCollections">Koleksi</span></a>
+          <a href="/kolektif" data-link data-nav="collectives"><span data-i18n="navCollectives">Kolektif</span></a>
+          <a href="/about" data-link data-nav="about"><span data-i18n="navAbout">Tentang</span></a>
+          <a href="/pustaka" data-link data-nav="library"><span data-i18n="navLibrary">Pustaka Saya</span></a>
+          <a href="/admin/login" data-link data-nav="admin" class="mobile-nav-portal"><span data-i18n="navAdmin">Portal Pengelola</span> ⚙</a>
+        </div>
+        <div class="mobile-nav-tools">
+          <button type="button" class="btn btn-sm" id="mobile-lang-toggle">Bahasa: ID / EN</button>
+          <button type="button" class="btn btn-sm" id="mobile-theme-toggle">Mode Terang / Gelap</button>
+        </div>
       </div>
     </div>
   </header>
@@ -81,21 +153,170 @@
   <main id="main-content" class="main-content" tabindex="-1"></main>
 
   <footer class="site-footer" id="site-footer">
-    <div class="container footer-inner">
-      <div>
-        <div class="footer-brand">Pustaka Jaringan</div>
-        <p class="footer-desc" data-i18n="footerDesc">
-          Ruang arsip digital bersama dari jejaring perpustakaan jalanan untuk koleksi e-book, zine, dan film dokumenter/independen. Terbuka tanpa akun wajib.
-        </p>
+    <!-- Linocut Top Decorative Ribbon -->
+    <div class="pj-footer-ribbon" aria-hidden="true">
+      <svg class="pj-footer-ribbon-svg" viewBox="0 0 1200 44" preserveAspectRatio="xMidYMid slice" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <line x1="0" y1="5" x2="1200" y2="5" stroke="currentColor" stroke-width="1.5"/>
+        <line x1="0" y1="39" x2="1200" y2="39" stroke="currentColor" stroke-width="1.5"/>
+        <!-- Left network constellation -->
+        <g stroke="currentColor" stroke-width="1.2">
+          <path d="M24 26 L62 15 L96 29 L136 16 L172 28"/>
+          <path d="M62 15 L96 14 L136 28"/>
+          <circle cx="24" cy="26" r="3" fill="#B23B24"/>
+          <circle cx="62" cy="15" r="3.2" fill="currentColor"/>
+          <circle cx="96" cy="29" r="2.8" fill="#4A5D3B"/>
+          <circle cx="136" cy="16" r="3.2" fill="#D99B38"/>
+          <circle cx="172" cy="28" r="2.8" fill="currentColor"/>
+        </g>
+        <!-- Open book 1 -->
+        <g transform="translate(215 11)">
+          <path d="M2 5 L15 8 L28 5 L27 21 L15 24 L3 21 Z" fill="#B23B24" stroke="currentColor" stroke-width="1.3"/>
+          <path d="M5 4 Q10 2 15 6 Q20 2 25 4 L24 19 Q20 17 15 21 Q10 17 6 19 Z" fill="var(--bg)" stroke="currentColor" stroke-width="1.2"/>
+          <line x1="15" y1="6" x2="15" y2="21" stroke="currentColor" stroke-width="1.2"/>
+        </g>
+        <!-- Filmstrip wave 1 -->
+        <g transform="translate(275 11)">
+          <path d="M0 14 Q38 0 76 12 T152 10" stroke="currentColor" stroke-width="12" fill="none"/>
+          <path d="M0 14 Q38 0 76 12 T152 10" stroke="#D99B38" stroke-width="7" stroke-dasharray="10 5" fill="none"/>
+          <circle cx="164" cy="12" r="9" fill="#4A5D3B" stroke="currentColor" stroke-width="1.4"/>
+          <circle cx="164" cy="12" r="2.5" fill="var(--bg)"/>
+          <circle cx="164" cy="7" r="1.4" fill="var(--bg)"/>
+          <circle cx="164" cy="17" r="1.4" fill="var(--bg)"/>
+          <circle cx="159" cy="12" r="1.4" fill="var(--bg)"/>
+          <circle cx="169" cy="12" r="1.4" fill="var(--bg)"/>
+        </g>
+        <!-- Center network + Center Open Book -->
+        <g stroke="currentColor" stroke-width="1.2">
+          <path d="M462 24 L500 13 L534 27 L564 16"/>
+          <circle cx="462" cy="24" r="2.8" fill="#D99B38"/>
+          <circle cx="500" cy="13" r="3.2" fill="currentColor"/>
+          <circle cx="534" cy="27" r="3" fill="#B23B24"/>
+          <circle cx="564" cy="16" r="2.6" fill="#4A5D3B"/>
+        </g>
+        <g transform="translate(584 9)">
+          <path d="M2 6 L16 9 L30 6 L29 23 L16 26 L3 23 Z" fill="#4A5D3B" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M5 4 Q10 2 16 7 Q22 2 27 4 L26 20 Q22 18 16 23 Q10 18 6 20 Z" fill="var(--bg)" stroke="currentColor" stroke-width="1.2"/>
+          <line x1="16" y1="7" x2="16" y2="23" stroke="currentColor" stroke-width="1.2"/>
+        </g>
+        <g stroke="currentColor" stroke-width="1.2">
+          <path d="M636 16 L668 27 L704 14 L742 25"/>
+          <circle cx="636" cy="16" r="2.6" fill="#B23B24"/>
+          <circle cx="668" cy="27" r="3.2" fill="currentColor"/>
+          <circle cx="704" cy="14" r="3" fill="#4A5D3B"/>
+          <circle cx="742" cy="25" r="2.8" fill="#D99B38"/>
+        </g>
+        <!-- Filmstrip wave 2 -->
+        <g transform="translate(768 11)">
+          <path d="M0 10 Q38 22 76 10 T152 14" stroke="currentColor" stroke-width="12" fill="none"/>
+          <path d="M0 10 Q38 22 76 10 T152 14" stroke="#4A5D3B" stroke-width="7" stroke-dasharray="10 5" fill="none"/>
+          <circle cx="164" cy="12" r="9" fill="#D99B38" stroke="currentColor" stroke-width="1.4"/>
+          <circle cx="164" cy="12" r="2.5" fill="var(--bg)"/>
+          <circle cx="164" cy="7" r="1.4" fill="var(--bg)"/>
+          <circle cx="164" cy="17" r="1.4" fill="var(--bg)"/>
+          <circle cx="159" cy="12" r="1.4" fill="var(--bg)"/>
+          <circle cx="169" cy="12" r="1.4" fill="var(--bg)"/>
+        </g>
+        <!-- Open book 3 -->
+        <g transform="translate(960 11)">
+          <path d="M2 5 L15 8 L28 5 L27 21 L15 24 L3 21 Z" fill="#B23B24" stroke="currentColor" stroke-width="1.3"/>
+          <path d="M5 4 Q10 2 15 6 Q20 2 25 4 L24 19 Q20 17 15 21 Q10 17 6 19 Z" fill="var(--bg)" stroke="currentColor" stroke-width="1.2"/>
+          <line x1="15" y1="6" x2="15" y2="21" stroke="currentColor" stroke-width="1.2"/>
+        </g>
+        <!-- Right network constellation -->
+        <g stroke="currentColor" stroke-width="1.2">
+          <path d="M1016 27 L1054 15 L1094 28 L1134 14 L1176 26"/>
+          <path d="M1054 15 L1094 14 L1134 27"/>
+          <circle cx="1016" cy="27" r="2.8" fill="currentColor"/>
+          <circle cx="1054" cy="15" r="3.2" fill="#B23B24"/>
+          <circle cx="1094" cy="28" r="2.8" fill="#D99B38"/>
+          <circle cx="1134" cy="14" r="3.2" fill="#4A5D3B"/>
+          <circle cx="1176" cy="26" r="2.8" fill="currentColor"/>
+        </g>
+      </svg>
+    </div>
+
+    <div class="container">
+      <div class="footer-grid-3">
+        <!-- Col 1 (5/12): Logo Besar & Blok Identitas -->
+        <div class="footer-col-manifesto">
+          <div class="footer-manifesto-flex">
+            <span class="footer-emblem" aria-hidden="true">
+              <img class="brand-img-light" src="/assets/logo-pustaka-jaringan.jpg" alt="Logo Pustaka Jaringan">
+              <img class="brand-img-dark" src="/assets/logo-pustaka-jaringan-dark.jpg" alt="Logo Pustaka Jaringan">
+            </span>
+            <div class="footer-manifesto-body">
+              <div class="footer-brand">PUSTAKA JARINGAN</div>
+              <div class="footer-subbrand" data-i18n="footerSubbrand">Ruang Arsip Digital &amp; Kolektif Literasi Terbuka</div>
+              <p class="footer-desc" data-i18n="footerDesc">
+                Dirawat mandiri oleh jejaring perpustakaan jalanan, taman baca swadaya, dan pegiat literasi untuk melestarikan bacaan dan sinema independen secara terbuka. Tanpa sekat komersial, tanpa batas akses.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Col 2 (3/12): Jelajahi (Grid 2 Kolom) -->
+        <div class="footer-col-links">
+          <h3 class="footer-col-title"><span data-i18n="footerExploreTitle">JELAJAHI</span> <span class="footer-title-spark" aria-hidden="true">✦</span></h3>
+          <ul class="footer-link-list">
+            <li><a href="/" data-link data-i18n="navBooks">Buku</a></li>
+            <li><a href="/kolektif" data-link data-i18n="navCollectives">Kolektif</a></li>
+            <li><a href="/film" data-link data-i18n="navFilms">Film</a></li>
+            <li><a href="/about" data-link data-i18n="navAbout">Tentang</a></li>
+            <li><a href="/koleksi" data-link data-i18n="navCollections">Koleksi</a></li>
+            <li><a href="/pustaka" data-link data-i18n="navLibrary">Pustaka Saya</a></li>
+          </ul>
+          <div class="footer-links footer-custom-links" id="footer-custom-links"></div>
+        </div>
+
+        <!-- Col 3 (4/12): Jejaring Kami (Vertical Stat Cards + Segmented Theme Switch) -->
+        <div class="footer-col-stats">
+          <h3 class="footer-col-title" data-i18n="footerNetworkTitle">JEJARING KAMI</h3>
+          <div class="footer-stat-grid">
+            <div class="footer-stat-box">
+              <span class="footer-stat-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5 11 15.8"/><path d="M16 7.5 13 15.8"/></svg>
+              </span>
+              <span class="footer-stat-val" id="footer-stat-collectives">—</span>
+              <span class="footer-stat-lbl" data-i18n="footerStatCollectives">Kolektif</span>
+            </div>
+            <div class="footer-stat-box">
+              <span class="footer-stat-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+              </span>
+              <span class="footer-stat-val" id="footer-stat-books">—</span>
+              <span class="footer-stat-lbl" data-i18n="footerStatBooks">Buku &amp; Zine</span>
+            </div>
+            <div class="footer-stat-box">
+              <span class="footer-stat-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="1"/><path d="M7 4v16"/><path d="M17 4v16"/><path d="M2 9h5"/><path d="M17 9h5"/><path d="M2 15h5"/><path d="M17 15h5"/></svg>
+              </span>
+              <span class="footer-stat-val" id="footer-stat-films">—</span>
+              <span class="footer-stat-lbl" data-i18n="footerStatFilms">Film Dokumenter</span>
+            </div>
+          </div>
+
+          <div class="footer-theme-switch" role="group" aria-label="Pilihan mode tema">
+            <button type="button" class="footer-theme-btn" id="footer-theme-light" data-set-theme="light">
+              <span data-i18n="footerLightMode">Mode Terang</span> ☀
+            </button>
+            <button type="button" class="footer-theme-btn" id="footer-theme-dark" data-set-theme="dark">
+              <span data-i18n="footerDarkMode">Mode Gelap</span> 🌙
+            </button>
+          </div>
+        </div>
       </div>
-      <div class="footer-links">
-        <a href="/" data-link data-i18n="navBooks">Buku</a>
-        <a href="/film" data-link data-i18n="navFilms">Film</a>
-        <a href="/koleksi" data-link data-i18n="navCollections">Koleksi</a>
-        <a href="/kolektif" data-link data-i18n="navCollectives">Kolektif</a>
-        <a href="/about" data-link data-i18n="navAbout">Tentang</a>
-        <a href="/pustaka" data-link data-i18n="navLibrary">Pustaka Saya</a>
-        <a href="/admin/login" data-link data-i18n="navAdmin">Portal Pengelola</a>
+    </div>
+
+    <div class="footer-bottom-bar">
+      <div class="container">
+        <div class="footer-stamp-badge footer-stamp-centered">
+          <span class="stamp-star" aria-hidden="true">★</span>
+          <span data-i18n="footerStamp">Dirawat dengan cinta, bukan milik negara</span>
+          <span class="stamp-star" aria-hidden="true">★</span>
+        </div>
+        <p id="footer-copyright-line" data-i18n="footerBottomLine">
+          © Pustaka Jaringan — Dari Jalanan untuk Pengetahuan Publik. Bebas digandakan dan disebarluaskan untuk kepentingan non-komersial.
+        </p>
       </div>
     </div>
   </footer>
@@ -120,6 +341,22 @@
     </a>
   </nav>
 
+  <!-- Global Back-to-Top Floating Button (Public + Admin CMS) -->
+  <button
+    type="button"
+    class="scroll-top-btn"
+    id="scroll-top-btn"
+    aria-label="Kembali ke atas"
+    title="Kembali ke atas"
+    aria-hidden="true"
+    tabindex="-1"
+  >
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 19V5"/>
+      <polyline points="5 12 12 5 19 12"/>
+    </svg>
+  </button>
+
   <!-- Share Modal -->
   <div class="modal-backdrop hidden" id="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
     <div class="modal-card">
@@ -137,6 +374,7 @@
   <!-- GSAP & ScrollTrigger (bundled locally) -->
   <script src="/vendor/gsap/gsap.min.js"></script>
   <script src="/vendor/gsap/ScrollTrigger.min.js"></script>
+  <script defer src="/js/cursor-trail.js"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

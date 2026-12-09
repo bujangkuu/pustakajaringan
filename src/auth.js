@@ -104,7 +104,7 @@ export function getSession(token) {
   if (!token) return null;
   const row = db.prepare(`
     SELECT s.token, s.admin_id, s.pending_2fa, s.expires_at,
-           a.email, a.name, a.role, a.is_active, a.avatar_path, a.bio, a.totp_enabled, a.totp_secret
+           a.email, a.name, a.role, a.is_active, a.avatar_path, a.bio, a.instagram_url, a.threads_url, a.totp_enabled, a.totp_secret
     FROM sessions s
     JOIN admins a ON a.id = s.admin_id
     WHERE s.token = ?

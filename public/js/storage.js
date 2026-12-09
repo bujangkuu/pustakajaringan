@@ -46,6 +46,14 @@ export function updateThemeIcons() {
     sun.classList.toggle('hidden', theme === 'light');
     moon.classList.toggle('hidden', theme === 'dark');
   }
+  const fLight = document.getElementById('footer-theme-light');
+  const fDark = document.getElementById('footer-theme-dark');
+  if (fLight && fDark) {
+    fLight.classList.toggle('active', theme === 'light');
+    fLight.setAttribute('aria-pressed', String(theme === 'light'));
+    fDark.classList.toggle('active', theme === 'dark');
+    fDark.setAttribute('aria-pressed', String(theme === 'dark'));
+  }
 }
 
 // Last-read page bookmark per book

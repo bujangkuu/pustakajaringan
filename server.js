@@ -2,10 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
+import compression from 'compression';
+import cors from 'cors';
+import rateLimit from 'express-rate-limit';
 import cookieParser from 'cookie-parser';
 import { CONFIG, ROOT_DIR, UPLOADS_DIR } from './src/config.js';
 import { db, getSetting } from './src/db.js';
 import { runSeedIfEmpty } from './src/seed.js';
+import { csrfOriginGuard } from './src/security.js';
 import publicRoutes from './src/routes/public.js';
 import adminRoutes from './src/routes/admin.js';
 
@@ -34,9 +38,37 @@ app.use(
   })
 );
 
+app.use(compression({ threshold: 1024 }));
+
+// Strict CORS from ALLOWED_ORIGINS (.env) — never open "*"
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true); // Same-origin / server-to-server / curl
+      const norm = origin.replace(/\/$/, '').toLowerCase();
+      if (CONFIG.ALLOWED_ORIGINS.includes(norm)) return callback(null, true);
+      if (CONFIG.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(norm)) {
+        return callback(null, true);
+      }
+      return callback(Object.assign(new Error('Origin tidak diizinkan oleh kebijakan CORS.'), { status: 403 }));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  })
+);
+
 app.use(cookieParser());
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+
+// Public API Rate Limiter (200 req / 15 min in production)
+const publicApiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number(process.env.PUBLIC_RATE_LIMIT_MAX || (CONFIG.NODE_ENV === 'production' ? 200 : 2000)),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Terlalu banyak permintaan dari IP Anda. Silakan coba lagi dalam 15 menit.' },
+});
 
 // Serve PDF.js (build + cmaps + standard_fonts) & StPageFlip directly from node_modules
 const mjsHeader = (res, filePath) => {
@@ -83,23 +115,27 @@ app.use(
   })
 );
 
-// Serve static frontend files
+// Serve static frontend files with Cache-Control optimization
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 app.use(
   express.static(PUBLIC_DIR, {
     index: false,
-    maxAge: CONFIG.NODE_ENV === 'production' ? '1d' : 0,
-    setHeaders: (res) => {
+    maxAge: CONFIG.NODE_ENV === 'production' ? '7d' : 0,
+    setHeaders: (res, filePath) => {
       if (CONFIG.NODE_ENV !== 'production') {
         res.setHeader('Cache-Control', 'no-store');
+      } else if (/\.(jpg|jpeg|png|webp|svg|woff2|ico)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=86400');
       }
     },
   })
 );
 
-// REST API routes
-app.use('/api', publicRoutes);
-app.use('/api/admin', adminRoutes);
+// REST API routes (Public API rate-limited; Admin API protected by CSRF Origin/Referer guard)
+app.use('/api', publicApiLimiter, publicRoutes);
+app.use('/api/admin', csrfOriginGuard, adminRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint API tidak ditemukan.' }));
 
 // SEO: robots.txt
@@ -259,6 +295,24 @@ app.get('/{*splat}', (req, res) => {
 
   html = html.replace('<!--SEO_META-->', seoTags);
   res.type('text/html').send(html);
+});
+
+// Production-Safe Global Error Handler (hides stack traces & DB details when NODE_ENV=production)
+app.use((err, req, res, _next) => {
+  const status = Number(err?.status || err?.statusCode || 500);
+  console.error(`[ERROR ${status}] ${req.method} ${req.originalUrl}:`, err?.stack || err?.message || err);
+
+  const safeMsg =
+    status < 500
+      ? err?.message || 'Permintaan tidak valid.'
+      : CONFIG.NODE_ENV === 'production'
+      ? 'Terjadi kesalahan internal pada server. Silakan coba beberapa saat lagi.'
+      : err?.message || 'Internal Server Error';
+
+  if (req.path.startsWith('/api')) {
+    return res.status(status).json({ error: safeMsg });
+  }
+  res.status(status).type('text/html').send(`<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Error ${status} — Pustaka Jaringan</title></head><body style="font-family:monospace;background:#F4F1EA;color:#141413;padding:48px;max-width:640px;margin:0 auto;"><h1>Error ${status}</h1><p>${safeMsg}</p><p><a href="/" style="color:#B24A34;">← Kembali ke Beranda Pustaka Jaringan</a></p></body></html>`);
 });
 
 async function start() {

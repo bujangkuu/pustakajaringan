@@ -4,3 +4,5 @@ data/*.sqlite-*
 data/.secret
 .env
 *.log
+Adminchild.md
+adminchild.md

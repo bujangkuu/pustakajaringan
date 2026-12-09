@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { getLang } from './i18n.js';
 import { applySiteBranding } from './app.js';
 import { attachImageEditors } from './imageEditor.js';
+import { animateLoginPortal } from './motion.js';
 
 const L = (idText, enText) => (getLang() === 'en' ? enText : idText);
 
@@ -55,6 +56,69 @@ function attachPasswordToggles(rootEl) {
 function validateStrongPasswordClient(pw) {
   const s = String(pw || '');
   return s.length >= 8 && /[A-Z]/.test(s) && /[a-z]/.test(s) && /[0-9]/.test(s) && /[^A-Za-z0-9]/.test(s);
+}
+
+let cachedPdfjsLib = null;
+
+async function extractPdfFirstPageCover(pdfFile) {
+  if (!pdfFile) return null;
+  const isPdf = pdfFile.type === 'application/pdf' || /\.pdf$/i.test(pdfFile.name || '');
+  if (!isPdf) return null;
+
+  if (!cachedPdfjsLib) {
+    const mod = await import('/vendor/pdfjs/pdf.min.mjs');
+    mod.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
+    cachedPdfjsLib = mod;
+  }
+
+  const data = new Uint8Array(await pdfFile.arrayBuffer());
+  const loadingTask = cachedPdfjsLib.getDocument({
+    data,
+    cMapUrl: '/vendor/pdfjs/cmaps/',
+    cMapPacked: true,
+    standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
+  });
+
+  let pdf = null;
+  try {
+    pdf = await loadingTask.promise;
+    const page = await pdf.getPage(1);
+    const baseVp = page.getViewport({ scale: 1 });
+    const targetWidth = 720;
+    let scale = baseVp.width > 0 ? targetWidth / baseVp.width : 1.5;
+    if (baseVp.height * scale > 1100) {
+      scale = 1100 / baseVp.height;
+    }
+    scale = Math.max(0.5, Math.min(scale, 3));
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvasContext: ctx, viewport }).promise;
+
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Gagal membuat gambar sampul dari Halaman 1 PDF.'))),
+        'image/jpeg',
+        0.88
+      );
+    });
+
+    const file = new File([blob], 'auto-cover-page1.jpg', { type: 'image/jpeg' });
+    const previewUrl = URL.createObjectURL(blob);
+    return { file, previewUrl, pageCount: pdf.numPages || 1 };
+  } finally {
+    if (pdf) {
+      try {
+        await pdf.destroy();
+      } catch {}
+    }
+  }
 }
 
 /**
@@ -240,25 +304,71 @@ export async function mountAdmin(container, { navigate, showToast }) {
   }
 
   function renderAuthScreen() {
-    if (state.authMode === '2fa') {
-      container.innerHTML = `
-        <div class="container">
-          <div class="auth-card">
-            <span class="eyebrow">AUTENTIKASI DUA FAKTOR (2FA)</span>
-            <h1>Verifikasi Kode TOTP</h1>
-            <p>Masukkan 6 digit kode dari aplikasi autentikator Anda untuk akun <strong>${esc(state.auth?.email || '')}</strong>.</p>
-            <div id="auth-msg"></div>
-            <form id="verify-2fa-form">
-              <div class="form-group">
-                <label for="totp-code">Kode 6 Digit</label>
-                <input id="totp-code" class="text-input" type="text" inputmode="numeric" maxlength="6" placeholder="123456" required autocomplete="one-time-code">
-              </div>
-              <button type="submit" class="btn btn-primary" style="width:100%;">Verifikasi & Masuk</button>
-              <button type="button" id="back-to-login" class="btn" style="width:100%;margin-top:8px;">Kembali ke Login</button>
-            </form>
+    const renderSplitShell = (caption, formHtml) => `
+      <section class="auth-login-stage">
+        <svg class="auth-stage-wm auth-stage-wm-tr" viewBox="0 0 320 260" fill="none" aria-hidden="true">
+          <g stroke="currentColor" stroke-width="1.4">
+            <path d="M35 45 L125 28 L195 92 L285 40"/>
+            <path d="M125 28 L160 155 L260 190 L195 92"/>
+            <path d="M160 155 L65 188 L35 45"/>
+            <path d="M260 190 L300 128 L285 40"/>
+          </g>
+          <g fill="currentColor">
+            <circle cx="35" cy="45" r="5"/><circle cx="125" cy="28" r="6"/><circle cx="195" cy="92" r="7"/>
+            <circle cx="285" cy="40" r="5"/><circle cx="160" cy="155" r="6"/><circle cx="260" cy="190" r="5"/>
+            <circle cx="65" cy="188" r="4"/><circle cx="300" cy="128" r="4"/>
+          </g>
+        </svg>
+        <svg class="auth-stage-wm auth-stage-wm-bl" viewBox="0 0 300 240" fill="none" aria-hidden="true">
+          <g stroke="currentColor" stroke-width="1.4">
+            <path d="M20 195 L98 135 L182 178 L268 118"/>
+            <path d="M98 135 L68 50 L170 68 L182 178"/>
+            <path d="M20 195 L130 222 L182 178"/>
+          </g>
+          <g fill="currentColor">
+            <circle cx="20" cy="195" r="5"/><circle cx="98" cy="135" r="6"/><circle cx="182" cy="178" r="6"/>
+            <circle cx="268" cy="118" r="4"/><circle cx="68" cy="50" r="5"/><circle cx="170" cy="68" r="5"/>
+            <circle cx="130" cy="222" r="4"/>
+          </g>
+        </svg>
+
+        <div class="container auth-split-wrap">
+          <div class="auth-split-card">
+            <div class="auth-split-visual">
+              <figure class="auth-split-art">
+                <img class="auth-art-light" src="/images/login-illustration.png" alt="Ilustrasi Portal Kurator Pustaka Jaringan">
+                <img class="auth-art-dark" src="/images/login-illustration-dark.jpg" alt="Ilustrasi Portal Kurator Pustaka Jaringan">
+                <figcaption class="auth-plate-caption">${esc(caption)}</figcaption>
+              </figure>
+            </div>
+            <div class="auth-split-form">
+              ${formHtml}
+            </div>
           </div>
         </div>
-      `;
+      </section>
+    `;
+
+    if (state.authMode === '2fa') {
+      container.innerHTML = renderSplitShell(
+        'AUTENTIKASI 2FA // PORTAL KURATOR',
+        `
+          <span class="auth-eyebrow auth-stagger">${L('AUTENTIKASI DUA FAKTOR (2FA)', 'TWO-FACTOR AUTHENTICATION (2FA)')}</span>
+          <h1 class="auth-split-title auth-stagger">${L('Verifikasi Kode TOTP', 'Verify TOTP Code')}</h1>
+          <p class="auth-split-desc auth-stagger">
+            ${L('Masukkan 6 digit kode dari aplikasi autentikator Anda untuk akun', 'Enter the 6-digit code from your authenticator app for')} <strong>${esc(state.auth?.email || '')}</strong>.
+          </p>
+          <div id="auth-msg"></div>
+          <form id="verify-2fa-form" autocomplete="off">
+            <div class="form-group auth-stagger">
+              <label for="totp-code">${L('Kode 6 Digit', '6-Digit Code')}</label>
+              <input id="totp-code" class="text-input auth-login-input" type="text" inputmode="numeric" maxlength="6" placeholder="123456" required autocomplete="one-time-code">
+            </div>
+            <button type="submit" class="btn auth-submit-btn auth-stagger">${L('VERIFIKASI & MASUK', 'VERIFY & SIGN IN')}</button>
+            <button type="button" id="back-to-login" class="btn auth-secondary-btn auth-stagger">${L('KEMBALI KE LOGIN', 'BACK TO LOGIN')}</button>
+          </form>
+        `
+      );
 
       document.getElementById('verify-2fa-form').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -277,28 +387,30 @@ export async function mountAdmin(container, { navigate, showToast }) {
         state.authMode = 'login';
         renderAuthScreen();
       });
+      animateLoginPortal(container);
       return;
     }
 
     if (state.authMode === 'forgot') {
-      container.innerHTML = `
-        <div class="container">
-          <div class="auth-card">
-            <span class="eyebrow">PEMULIHAN PASSWORD</span>
-            <h1>Lupa Password Pengelola</h1>
-            <p>Masukkan email admin terdaftar untuk membuat token pemulihan password.</p>
-            <div id="auth-msg"></div>
-            <form id="forgot-form">
-              <div class="form-group">
-                <label for="forgot-email">Email Admin</label>
-                <input id="forgot-email" class="text-input" type="email" required placeholder="admin@arsipbawahtanah.org">
-              </div>
-              <button type="submit" class="btn btn-primary" style="width:100%;">Buat Token Pemulihan</button>
-              <button type="button" id="to-login-btn" class="btn" style="width:100%;margin-top:8px;">Kembali ke Login</button>
-            </form>
-          </div>
-        </div>
-      `;
+      container.innerHTML = renderSplitShell(
+        'PEMULIHAN AKSES // PORTAL KURATOR',
+        `
+          <span class="auth-eyebrow auth-stagger">${L('PEMULIHAN PASSWORD', 'PASSWORD RECOVERY')}</span>
+          <h1 class="auth-split-title auth-stagger">${L('Lupa Password Pengelola', 'Forgot Curator Password')}</h1>
+          <p class="auth-split-desc auth-stagger">
+            ${L('Masukkan email admin terdaftar untuk membuat token pemulihan password.', 'Enter your registered admin email to generate a password recovery token.')}
+          </p>
+          <div id="auth-msg"></div>
+          <form id="forgot-form" autocomplete="off">
+            <div class="form-group auth-stagger">
+              <label for="forgot-email">${L('Email Admin', 'Admin Email')}</label>
+              <input id="forgot-email" class="text-input auth-login-input" type="email" maxlength="100" required placeholder="admin@pustakajaringan.id">
+            </div>
+            <button type="submit" class="btn auth-submit-btn auth-stagger">${L('BUAT TOKEN PEMULIHAN', 'GENERATE RECOVERY TOKEN')}</button>
+            <button type="button" id="to-login-btn" class="btn auth-secondary-btn auth-stagger">${L('KEMBALI KE LOGIN', 'BACK TO LOGIN')}</button>
+          </form>
+        `
+      );
 
       document.getElementById('forgot-form').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -318,37 +430,39 @@ export async function mountAdmin(container, { navigate, showToast }) {
         state.authMode = 'login';
         renderAuthScreen();
       });
+      animateLoginPortal(container);
       return;
     }
 
     if (state.authMode === 'reset') {
-      container.innerHTML = `
-        <div class="container">
-          <div class="auth-card">
-            <span class="eyebrow">ATUR ULANG PASSWORD</span>
-            <h1>Masukkan Password Baru</h1>
-            <p>Gunakan token pemulihan untuk menetapkan password baru (minimal 8 karakter).</p>
-            ${
-              state.devResetToken
-                ? `<div class="alert-box alert-success">Token pemulihan lokal: <code>${esc(state.devResetToken)}</code></div>`
-                : ''
-            }
-            <div id="auth-msg"></div>
-            <form id="reset-form">
-              <div class="form-group">
-                <label for="reset-token">Token Pemulihan</label>
-                <input id="reset-token" class="text-input" type="text" required value="${esc(state.devResetToken)}">
-              </div>
-              <div class="form-group">
-                <label for="reset-pass">Password Baru</label>
-                <input id="reset-pass" class="text-input" type="password" minlength="8" required>
-              </div>
-              <button type="submit" class="btn btn-primary" style="width:100%;">Simpan Password Baru</button>
-              <button type="button" id="to-login-btn" class="btn" style="width:100%;margin-top:8px;">Kembali ke Login</button>
-            </form>
-          </div>
-        </div>
-      `;
+      container.innerHTML = renderSplitShell(
+        'PEMULIHAN AKSES // PORTAL KURATOR',
+        `
+          <span class="auth-eyebrow auth-stagger">${L('ATUR ULANG PASSWORD', 'RESET PASSWORD')}</span>
+          <h1 class="auth-split-title auth-stagger">${L('Masukkan Password Baru', 'Set New Password')}</h1>
+          <p class="auth-split-desc auth-stagger">
+            ${L('Gunakan token pemulihan untuk menetapkan password baru (minimal 8 karakter).', 'Use your recovery token to set a new password (at least 8 characters).')}
+          </p>
+          ${
+            state.devResetToken
+              ? `<div class="alert-box alert-success">Token pemulihan lokal: <code>${esc(state.devResetToken)}</code></div>`
+              : ''
+          }
+          <div id="auth-msg"></div>
+          <form id="reset-form" autocomplete="off">
+            <div class="form-group auth-stagger">
+              <label for="reset-token">${L('Token Pemulihan', 'Recovery Token')}</label>
+              <input id="reset-token" class="text-input auth-login-input" type="text" required value="${esc(state.devResetToken)}">
+            </div>
+            <div class="form-group auth-stagger">
+              <label for="reset-pass">${L('Password Baru', 'New Password')}</label>
+              <input id="reset-pass" class="text-input auth-login-input" type="password" minlength="8" maxlength="72" required placeholder="••••••••••••">
+            </div>
+            <button type="submit" class="btn auth-submit-btn auth-stagger">${L('SIMPAN PASSWORD BARU', 'SAVE NEW PASSWORD')}</button>
+            <button type="button" id="to-login-btn" class="btn auth-secondary-btn auth-stagger">${L('KEMBALI KE LOGIN', 'BACK TO LOGIN')}</button>
+          </form>
+        `
+      );
 
       document.getElementById('reset-form').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -369,40 +483,42 @@ export async function mountAdmin(container, { navigate, showToast }) {
         renderAuthScreen();
       });
       attachPasswordToggles(container);
+      animateLoginPortal(container);
       return;
     }
 
-    // Default Login screen (/admin/login)
-    container.innerHTML = `
-      <div class="container">
-        <div class="auth-card">
-          <span class="eyebrow">PORTAL PENGELOLA PUSTAKA JARINGAN • MASTER & CHILD</span>
-          <h1>Login Pengelola Pustaka Jaringan</h1>
-          <p>Halaman ini khusus pengelola komunitas. Pengunjung publik tetap dapat membaca buku & menonton film tanpa login.</p>
-          <div id="auth-msg"></div>
-          <form id="login-form">
-            <div class="form-group">
-              <label for="admin-email">Email</label>
-              <input id="admin-email" class="text-input" type="email" required value="admin@arsipbawahtanah.org" autocomplete="username">
-            </div>
-            <div class="form-group">
-              <label for="admin-password">Password</label>
-              <input id="admin-password" class="text-input" type="password" required placeholder="••••••••" autocomplete="current-password">
-            </div>
-            <button type="submit" class="btn btn-primary" style="width:100%;">Masuk ke Dashboard</button>
-          </form>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;font-size:0.84rem;">
-            <button type="button" id="forgot-link" style="background:none;border:none;color:var(--accent);padding:0;">Lupa password?</button>
-            <a href="/" data-link style="color:var(--text-muted);">← Kembali ke Publik</a>
+    // Default Login screen (/admin/login) — 2-Column Editorial Archival Portal
+    container.innerHTML = renderSplitShell(
+      'PORTAL KURATOR // AKSES KOLEKTIF',
+      `
+        <span class="auth-eyebrow auth-stagger">PORTAL PENGELOLA PUSTAKA JARINGAN</span>
+        <h1 class="auth-split-title auth-stagger">${L('Login Pengelola', 'Curator Login')}</h1>
+        <p class="auth-split-desc auth-stagger">
+          ${L(
+            'Halaman ini khusus pengelola komunitas. Pengunjung publik tetap dapat membaca buku & menonton film tanpa login.',
+            'This portal is for collective curators only. Public visitors can freely read books and watch films without logging in.'
+          )}
+        </p>
+        <div id="auth-msg"></div>
+        <form id="login-form" autocomplete="off">
+          <div class="form-group auth-stagger">
+            <label for="admin-email">${L('Email / Username', 'Email / Username')}</label>
+            <input id="admin-email" class="text-input auth-login-input" type="email" maxlength="100" required placeholder="nama@kolektif.org" autocomplete="username">
           </div>
-          <div class="code-box" style="margin-top:14px;font-size:0.74rem;color:var(--text-muted);">
-            <strong>Akun Uji Awal:</strong><br>
-            Master: <code>admin@arsipbawahtanah.org</code> / <code>Arsip2026!</code><br>
-            Child: <code>kolektif@arsipbawahtanah.org</code> / <code>Kolektif2026!</code>
+          <div class="form-group auth-stagger">
+            <label for="admin-password">${L('Password', 'Password')}</label>
+            <input id="admin-password" class="text-input auth-login-input" type="password" maxlength="72" required placeholder="••••••••••••" autocomplete="current-password">
           </div>
+          <button type="submit" class="btn auth-submit-btn auth-stagger">
+            ${L('MASUK KE DASHBOARD', 'SIGN IN TO DASHBOARD')}
+          </button>
+        </form>
+        <div class="auth-split-footer auth-stagger">
+          <button type="button" id="forgot-link" class="auth-forgot-btn">${L('Lupa password?', 'Forgot password?')}</button>
+          <a href="/" data-link class="auth-back-public">← ${L('Kembali ke Publik', 'Back to Public Archive')}</a>
         </div>
-      </div>
-    `;
+      `
+    );
 
     document.getElementById('login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -431,6 +547,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
       renderAuthScreen();
     });
     attachPasswordToggles(container);
+    animateLoginPortal(container);
   }
 
   function renderDashboard() {
@@ -578,7 +695,57 @@ export async function mountAdmin(container, { navigate, showToast }) {
           </div>
         </div>
       </div>
+
+      ${
+        isMaster()
+          ? `
+        <div class="panel-card" style="margin-top:20px;">
+          <h2 style="margin-bottom:6px;">${L('Kontrol & Reset Statistik (Khusus Master)', 'Statistics Reset Control (Master Only)')}</h2>
+          <p style="color:var(--text-muted);margin:0 0 14px;font-size:0.86rem;">
+            ${L(
+              'Gunakan untuk mereset angka dilihat/pembaca/unduhan ke 0 sebelum rilis produksi. Untuk mengatur angka per buku atau film secara spesifik, klik tombol "Statistik" di tab Kelola Buku atau Kelola Film. Semua perubahan otomatis tercatat di Log Aktivitas.',
+              'Reset views/readers/downloads to 0 before going live. To edit numbers for an individual book or film, click "Stats" inside Manage Books or Manage Films. Every action is recorded in Activity Log.'
+            )}
+          </p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm bulk-reset-stats-btn" data-target="books">${L('Reset Statistik Semua Buku', 'Reset All Book Stats')}</button>
+            <button type="button" class="btn btn-sm bulk-reset-stats-btn" data-target="films">${L('Reset Statistik Semua Film', 'Reset All Film Stats')}</button>
+            <button type="button" class="btn btn-danger btn-sm bulk-reset-stats-btn" data-target="all">${L('Reset Semua Statistik (Buku & Film)', 'Reset All Stats (Books & Films)')}</button>
+          </div>
+        </div>
+      `
+          : ''
+      }
     `;
+
+    host.querySelectorAll('.bulk-reset-stats-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const target = btn.getAttribute('data-target');
+        const label =
+          target === 'books'
+            ? L('Semua Buku', 'All Books')
+            : target === 'films'
+            ? L('Semua Film', 'All Films')
+            : L('Semua Buku & Film', 'All Books & Films');
+        const ok = await showConfirmDialog({
+          title: L(`Reset Statistik (${label})`, `Reset Statistics (${label})`),
+          message: L(
+            `Yakin ingin mereset angka dilihat, pembaca, unduhan, dan dibagikan untuk ${label} menjadi 0? Aksi ini akan tercatat di Log Aktivitas.`,
+            `Reset views, readers, downloads, and shares for ${label} to 0? This action will be recorded in the Activity Log.`
+          ),
+          confirmText: L('Ya, Reset ke 0', 'Yes, Reset to 0'),
+        });
+        if (!ok) return;
+        try {
+          const res = await api.adminResetAllStats(target);
+          showToast(res.message);
+          await loadCmsData();
+          renderDashboard();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
   }
 
   // =========================================================================
@@ -635,8 +802,9 @@ export async function mountAdmin(container, { navigate, showToast }) {
                 <input id="up-file" name="bookFile" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" class="text-input" required>
               </div>
               <div class="form-group">
-                <label for="up-cover">Sampul Buku (Opsional — dibuat otomatis jika kosong)</label>
+                <label for="up-cover">Sampul Buku (Opsional — otomatis dari Halaman 1 PDF jika kosong)</label>
                 <input id="up-cover" name="cover" type="file" accept="image/*" class="text-input">
+                <div id="up-cover-auto-preview" style="margin-top:8px;"></div>
               </div>
               <div class="form-group">
                 <label for="up-title">Judul Buku *</label>
@@ -687,6 +855,93 @@ export async function mountAdmin(container, { navigate, showToast }) {
         renderDashboard();
       });
 
+      const fileInput = document.getElementById('up-file');
+      const coverInput = document.getElementById('up-cover');
+      const autoPreviewEl = document.getElementById('up-cover-auto-preview');
+      let autoCoverFile = null;
+      let autoCoverPreviewUrl = '';
+      let autoCoverPromise = null;
+      let extractSeq = 0;
+
+      const clearAutoCover = () => {
+        if (autoCoverPreviewUrl) {
+          URL.revokeObjectURL(autoCoverPreviewUrl);
+          autoCoverPreviewUrl = '';
+        }
+        autoCoverFile = null;
+        autoCoverPromise = null;
+      };
+
+      const runAutoCoverFromPdf = (pdfFile) => {
+        clearAutoCover();
+        if (!pdfFile) {
+          if (autoPreviewEl) autoPreviewEl.innerHTML = '';
+          return;
+        }
+        if (coverInput.files && coverInput.files.length > 0) return;
+
+        const isPdf = pdfFile.type === 'application/pdf' || /\.pdf$/i.test(pdfFile.name || '');
+        if (!isPdf) {
+          if (autoPreviewEl) {
+            autoPreviewEl.innerHTML = `<small style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.75rem;">Format EPUB: sampul tipografi otomatis akan dibuat jika sampul tidak dipilih.</small>`;
+          }
+          return;
+        }
+
+        const seq = ++extractSeq;
+        if (autoPreviewEl) {
+          autoPreviewEl.innerHTML = `<small style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.76rem;">⏳ Mengambil sampul otomatis dari Halaman 1 PDF...</small>`;
+        }
+
+        autoCoverPromise = extractPdfFirstPageCover(pdfFile)
+          .then((res) => {
+            if (seq !== extractSeq || (coverInput.files && coverInput.files.length > 0)) {
+              if (res?.previewUrl) URL.revokeObjectURL(res.previewUrl);
+              return null;
+            }
+            if (!res) return null;
+            autoCoverFile = res.file;
+            autoCoverPreviewUrl = res.previewUrl;
+            if (autoPreviewEl) {
+              autoPreviewEl.innerHTML = `
+                <div style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1.5px solid var(--border);background:var(--surface);">
+                  <img src="${res.previewUrl}" alt="Pratinjau Halaman 1 PDF" style="width:46px;height:64px;object-fit:cover;border:1px solid var(--border);flex-shrink:0;background:#fff;">
+                  <div style="font-size:0.78rem;line-height:1.4;">
+                    <strong style="color:var(--accent);display:block;">✓ Sampul otomatis dari Halaman 1 PDF</strong>
+                    <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.72rem;">${res.pageCount} halaman • Pilih file di atas jika ingin ganti sampul manual.</span>
+                  </div>
+                </div>
+              `;
+            }
+            return res.file;
+          })
+          .catch((err) => {
+            console.warn('[AutoCover] Gagal ekstrak Halaman 1 PDF:', err);
+            if (seq === extractSeq && autoPreviewEl) {
+              autoPreviewEl.innerHTML = `<small style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.75rem;">Gagal membaca pratinjau Halaman 1 PDF — sampul tipografi otomatis akan digunakan jika kosong.</small>`;
+            }
+            return null;
+          });
+      };
+
+      fileInput.addEventListener('change', () => {
+        const f = fileInput.files && fileInput.files[0];
+        runAutoCoverFromPdf(f);
+      });
+
+      coverInput.addEventListener('change', () => {
+        if (coverInput.files && coverInput.files.length > 0) {
+          extractSeq++;
+          clearAutoCover();
+          if (autoPreviewEl) {
+            autoPreviewEl.innerHTML = `<small style="color:var(--accent);font-family:var(--font-mono);font-size:0.75rem;">✓ Menggunakan sampul manual pilihan Anda.</small>`;
+          }
+        } else {
+          const f = fileInput.files && fileInput.files[0];
+          runAutoCoverFromPdf(f);
+        }
+      });
+
       document.getElementById('upload-book-form').addEventListener('submit', async (e) => {
         e.preventDefault();
         const form = e.currentTarget;
@@ -697,7 +952,25 @@ export async function mountAdmin(container, { navigate, showToast }) {
         fb.innerHTML = '';
 
         try {
-          const res = await api.adminCreateBook(new FormData(form));
+          const fd = new FormData(form);
+          const hasManualCover = coverInput.files && coverInput.files.length > 0;
+          if (!hasManualCover) {
+            if (!autoCoverFile && autoCoverPromise) {
+              await autoCoverPromise;
+            }
+            if (!autoCoverFile && fileInput.files && fileInput.files[0]) {
+              const fallback = await extractPdfFirstPageCover(fileInput.files[0]).catch(() => null);
+              if (fallback?.file) {
+                autoCoverFile = fallback.file;
+                if (fallback.previewUrl) URL.revokeObjectURL(fallback.previewUrl);
+              }
+            }
+            if (autoCoverFile) {
+              fd.set('cover', autoCoverFile, autoCoverFile.name);
+            }
+          }
+
+          const res = await api.adminCreateBook(fd);
           showToast(res.message);
           fb.innerHTML = `
             <div class="alert-box alert-success">
@@ -706,6 +979,8 @@ export async function mountAdmin(container, { navigate, showToast }) {
             </div>
           `;
           form.reset();
+          clearAutoCover();
+          if (autoPreviewEl) autoPreviewEl.innerHTML = '';
           await loadCmsData();
         } catch (err) {
           fb.innerHTML = `<div class="alert-box alert-error">${esc(err.message)}</div>`;
@@ -864,16 +1139,17 @@ export async function mountAdmin(container, { navigate, showToast }) {
   function renderBooksTab(host) {
     host.innerHTML = `
       <div class="panel-card">
-        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;margin-bottom:16px;">
-          <input id="admin-book-search" class="text-input" style="flex:1;min-width:220px;" placeholder="Cari judul, penulis, atau pengunggah..." value="${esc(state.searchQuery)}">
+        <form id="admin-book-filter-form" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;margin-bottom:16px;">
+          <input id="admin-book-search" type="search" class="text-input" style="flex:1;min-width:220px;" placeholder="Cari judul, penulis, kategori, atau pengunggah..." value="${esc(state.searchQuery)}">
           <select id="admin-status-filter" class="select-input">
             <option value="">Semua Status</option>
             <option value="publik" ${state.statusFilter === 'publik' ? 'selected' : ''}>Publik</option>
             <option value="draft" ${state.statusFilter === 'draft' ? 'selected' : ''}>Draft</option>
             <option value="tersembunyi" ${state.statusFilter === 'tersembunyi' ? 'selected' : ''}>Tersembunyi</option>
           </select>
-          <button type="button" class="btn btn-sm" id="admin-filter-apply">Terapkan</button>
-        </div>
+          <button type="submit" class="btn btn-sm" id="admin-filter-apply">Terapkan</button>
+          ${state.searchQuery || state.statusFilter ? `<button type="button" class="btn btn-sm" id="admin-filter-reset">Reset</button>` : ''}
+        </form>
 
         <div class="table-wrap">
           <table class="data-table">
@@ -931,6 +1207,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
                       <div style="display:flex;gap:6px;flex-wrap:wrap;">
                         <a href="/buku/${esc(b.slug)}" data-link class="btn btn-sm">Lihat</a>
                         <button type="button" class="btn btn-sm edit-book-btn" data-id="${b.id}">Edit</button>
+                        ${isMaster() ? `<button type="button" class="btn btn-sm stats-book-btn" data-id="${b.id}">${L('Statistik', 'Stats')}</button>` : ''}
                         <button type="button" class="btn btn-danger btn-sm delete-book-btn" data-id="${b.id}" data-title="${esc(b.title)}">Hapus</button>
                       </div>
                     </td>
@@ -946,9 +1223,21 @@ export async function mountAdmin(container, { navigate, showToast }) {
       <div id="edit-book-container"></div>
     `;
 
-    document.getElementById('admin-filter-apply').addEventListener('click', async () => {
+    const applyBookFilter = async () => {
       state.searchQuery = document.getElementById('admin-book-search').value.trim();
       state.statusFilter = document.getElementById('admin-status-filter').value;
+      await loadCmsData();
+      renderDashboard();
+    };
+
+    document.getElementById('admin-book-filter-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await applyBookFilter();
+    });
+    document.getElementById('admin-status-filter').addEventListener('change', applyBookFilter);
+    document.getElementById('admin-filter-reset')?.addEventListener('click', async () => {
+      state.searchQuery = '';
+      state.statusFilter = '';
       await loadCmsData();
       renderDashboard();
     });
@@ -986,6 +1275,72 @@ export async function mountAdmin(container, { navigate, showToast }) {
       btn.addEventListener('click', () => {
         const book = state.books.find((b) => b.id === Number(btn.getAttribute('data-id')));
         if (book) openEditBookForm(document.getElementById('edit-book-container'), book);
+      });
+    });
+
+    host.querySelectorAll('.stats-book-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const book = state.books.find((b) => b.id === Number(btn.getAttribute('data-id')));
+        if (!book) return;
+        const target = document.getElementById('edit-book-container');
+        target.innerHTML = `
+          <div class="panel-card" style="border-color:var(--accent);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap;">
+              <h3 style="margin:0;">${L('Atur / Reset Statistik Buku:', 'Adjust / Reset Book Stats:')} ${esc(book.title)}</h3>
+              <button type="button" class="btn btn-sm" id="close-stats-book">Tutup</button>
+            </div>
+            <p style="color:var(--text-muted);margin:0 0 14px;font-size:0.84rem;">
+              ${L('Perubahan angka dilihat, pembaca, unduhan, atau dibagikan akan otomatis tercatat di Log Aktivitas.', 'Any adjustment or reset is automatically recorded in the Activity Log.')}
+            </p>
+            <form id="stats-book-form">
+              <div class="form-grid-2">
+                <div class="form-group"><label>${L('Jumlah Dilihat (Views)', 'Views')}</label><input name="views" type="number" min="0" class="text-input" required value="${Number(book.views || 0)}"></div>
+                <div class="form-group"><label>${L('Pembaca Unik (Readers)', 'Unique Readers')}</label><input name="readers" type="number" min="0" class="text-input" required value="${Number(book.readers || 0)}"></div>
+                <div class="form-group"><label>${L('Unduhan PDF (Downloads)', 'Downloads')}</label><input name="downloads" type="number" min="0" class="text-input" required value="${Number(book.downloads || 0)}"></div>
+                <div class="form-group"><label>${L('Dibagikan (Shares)', 'Shares')}</label><input name="shares" type="number" min="0" class="text-input" required value="${Number(book.shares || 0)}"></div>
+              </div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                <button type="submit" class="btn btn-primary">${L('Simpan Statistik', 'Save Stats')}</button>
+                <button type="button" class="btn btn-danger" id="reset-single-book-stats">${L('Reset ke 0', 'Reset to 0')}</button>
+              </div>
+            </form>
+          </div>
+        `;
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        document.getElementById('close-stats-book').addEventListener('click', () => (target.innerHTML = ''));
+        document.getElementById('stats-book-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          try {
+            const res = await api.adminUpdateBookStats(book.id, {
+              views: Number(fd.get('views')),
+              readers: Number(fd.get('readers')),
+              downloads: Number(fd.get('downloads')),
+              shares: Number(fd.get('shares')),
+            });
+            showToast(res.message);
+            await loadCmsData();
+            renderDashboard();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+        document.getElementById('reset-single-book-stats').addEventListener('click', async () => {
+          const ok = await showConfirmDialog({
+            title: L('Reset Statistik Buku', 'Reset Book Statistics'),
+            message: L(`Reset semua statistik buku "${book.title}" menjadi 0?`, `Reset all statistics for "${book.title}" to 0?`),
+            confirmText: L('Reset ke 0', 'Reset to 0'),
+          });
+          if (!ok) return;
+          try {
+            const res = await api.adminUpdateBookStats(book.id, { reset: true });
+            showToast(res.message);
+            await loadCmsData();
+            renderDashboard();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
       });
     });
 
@@ -1079,6 +1434,17 @@ export async function mountAdmin(container, { navigate, showToast }) {
   function renderFilmsTab(host) {
     host.innerHTML = `
       <div class="panel-card">
+        <form id="admin-film-filter-form" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;margin-bottom:16px;">
+          <input id="admin-film-search" type="search" class="text-input" style="flex:1;min-width:220px;" placeholder="Cari judul film, sutradara, genre, atau pengunggah..." value="${esc(state.searchQuery)}">
+          <select id="admin-film-status-filter" class="select-input">
+            <option value="">Semua Status</option>
+            <option value="publik" ${state.statusFilter === 'publik' ? 'selected' : ''}>Publik</option>
+            <option value="draft" ${state.statusFilter === 'draft' ? 'selected' : ''}>Draft</option>
+            <option value="tersembunyi" ${state.statusFilter === 'tersembunyi' ? 'selected' : ''}>Tersembunyi</option>
+          </select>
+          <button type="submit" class="btn btn-sm" id="admin-film-filter-apply">Terapkan</button>
+          ${state.searchQuery || state.statusFilter ? `<button type="button" class="btn btn-sm" id="admin-film-filter-reset">Reset</button>` : ''}
+        </form>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
@@ -1135,6 +1501,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
                       <div style="display:flex;gap:6px;flex-wrap:wrap;">
                         <a href="/film/${esc(f.slug)}" data-link class="btn btn-sm">Lihat</a>
                         <button type="button" class="btn btn-sm edit-film-btn" data-id="${f.id}">Edit</button>
+                        ${isMaster() ? `<button type="button" class="btn btn-sm stats-film-btn" data-id="${f.id}">${L('Statistik', 'Stats')}</button>` : ''}
                         <button type="button" class="btn btn-danger btn-sm delete-film-btn" data-id="${f.id}" data-title="${esc(f.title)}">Hapus</button>
                       </div>
                     </td>
@@ -1149,6 +1516,25 @@ export async function mountAdmin(container, { navigate, showToast }) {
       </div>
       <div id="edit-film-container"></div>
     `;
+
+    const applyFilmFilter = async () => {
+      state.searchQuery = document.getElementById('admin-film-search').value.trim();
+      state.statusFilter = document.getElementById('admin-film-status-filter').value;
+      await loadCmsData();
+      renderDashboard();
+    };
+
+    document.getElementById('admin-film-filter-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await applyFilmFilter();
+    });
+    document.getElementById('admin-film-status-filter').addEventListener('change', applyFilmFilter);
+    document.getElementById('admin-film-filter-reset')?.addEventListener('click', async () => {
+      state.searchQuery = '';
+      state.statusFilter = '';
+      await loadCmsData();
+      renderDashboard();
+    });
 
     host.querySelectorAll('.film-owner-select').forEach((sel) => {
       sel.addEventListener('change', async () => {
@@ -1183,6 +1569,68 @@ export async function mountAdmin(container, { navigate, showToast }) {
       btn.addEventListener('click', () => {
         const film = state.films.find((f) => f.id === Number(btn.getAttribute('data-id')));
         if (film) openEditFilmForm(document.getElementById('edit-film-container'), film);
+      });
+    });
+
+    host.querySelectorAll('.stats-film-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const film = state.films.find((f) => f.id === Number(btn.getAttribute('data-id')));
+        if (!film) return;
+        const target = document.getElementById('edit-film-container');
+        target.innerHTML = `
+          <div class="panel-card" style="border-color:var(--accent);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap;">
+              <h3 style="margin:0;">${L('Atur / Reset Statistik Film:', 'Adjust / Reset Film Stats:')} ${esc(film.title)}</h3>
+              <button type="button" class="btn btn-sm" id="close-stats-film">Tutup</button>
+            </div>
+            <p style="color:var(--text-muted);margin:0 0 14px;font-size:0.84rem;">
+              ${L('Perubahan angka dilihat atau dibagikan akan otomatis tercatat di Log Aktivitas.', 'Any adjustment or reset is automatically recorded in the Activity Log.')}
+            </p>
+            <form id="stats-film-form">
+              <div class="form-grid-2">
+                <div class="form-group"><label>${L('Jumlah Dilihat (Views)', 'Views')}</label><input name="views" type="number" min="0" class="text-input" required value="${Number(film.views || 0)}"></div>
+                <div class="form-group"><label>${L('Dibagikan (Shares)', 'Shares')}</label><input name="shares" type="number" min="0" class="text-input" required value="${Number(film.shares || 0)}"></div>
+              </div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                <button type="submit" class="btn btn-primary">${L('Simpan Statistik', 'Save Stats')}</button>
+                <button type="button" class="btn btn-danger" id="reset-single-film-stats">${L('Reset ke 0', 'Reset to 0')}</button>
+              </div>
+            </form>
+          </div>
+        `;
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        document.getElementById('close-stats-film').addEventListener('click', () => (target.innerHTML = ''));
+        document.getElementById('stats-film-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          try {
+            const res = await api.adminUpdateFilmStats(film.id, {
+              views: Number(fd.get('views')),
+              shares: Number(fd.get('shares')),
+            });
+            showToast(res.message);
+            await loadCmsData();
+            renderDashboard();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+        document.getElementById('reset-single-film-stats').addEventListener('click', async () => {
+          const ok = await showConfirmDialog({
+            title: L('Reset Statistik Film', 'Reset Film Statistics'),
+            message: L(`Reset semua statistik film "${film.title}" menjadi 0?`, `Reset all statistics for "${film.title}" to 0?`),
+            confirmText: L('Reset ke 0', 'Reset to 0'),
+          });
+          if (!ok) return;
+          try {
+            const res = await api.adminUpdateFilmStats(film.id, { reset: true });
+            showToast(res.message);
+            await loadCmsData();
+            renderDashboard();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
       });
     });
 
@@ -1267,13 +1715,20 @@ export async function mountAdmin(container, { navigate, showToast }) {
 
     const renderGroupTable = (title, groupType, list) => `
       <div class="panel-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
-          <h2 style="margin:0;">${title}</h2>
-          <span style="font-size:0.78rem;color:var(--text-muted);">Geser baris (drag) atau klik ↑ / ↓ untuk mengatur urutan tampil di publik</span>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+          <div>
+            <h2 style="margin:0 0 3px;">${title}</h2>
+            <span style="font-size:0.78rem;color:var(--text-muted);">Geser baris (drag) atau klik ↑ / ↓ untuk menyusun urutan (1–15 tampil langsung di strip atas), lalu klik <strong>Simpan Urutan</strong>.</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="cat-order-status" data-group="${groupType}" style="font-family:var(--font-mono);font-size:0.74rem;color:#C94F36;font-weight:700;"></span>
+            <button type="button" class="btn btn-sm hidden cat-reset-order-btn" data-group="${groupType}">Batal</button>
+            <button type="button" class="btn btn-primary btn-sm cat-save-order-btn" data-group="${groupType}" disabled>Simpan Urutan</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th style="width:92px;">Urutan</th><th>Nama</th><th>Konten</th><th>Aksi</th></tr></thead>
+            <thead><tr><th style="width:124px;">Urutan</th><th>Nama</th><th>Konten</th><th>Aksi</th></tr></thead>
             <tbody class="cat-sortable-list" data-group="${groupType}">
               ${
                 list.length === 0
@@ -1285,6 +1740,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
                     <td>
                       <div style="display:flex;align-items:center;gap:4px;">
                         <span title="Geser untuk mengubah urutan" style="color:var(--text-faint);font-size:1rem;padding-right:2px;">⠿</span>
+                        <span class="cat-row-pos" style="font-family:var(--font-mono);font-size:0.75rem;color:var(--text-muted);min-width:20px;text-align:right;margin-right:2px;">${idx + 1}.</span>
                         <button type="button" class="btn btn-sm move-cat-btn" data-group="${groupType}" data-id="${c.id}" data-dir="-1" ${idx === 0 ? 'disabled' : ''} title="Naikkan urutan" style="padding:3px 7px;">↑</button>
                         <button type="button" class="btn btn-sm move-cat-btn" data-group="${groupType}" data-id="${c.id}" data-dir="1" ${idx === list.length - 1 ? 'disabled' : ''} title="Turunkan urutan" style="padding:3px 7px;">↓</button>
                       </div>
@@ -1351,7 +1807,34 @@ export async function mountAdmin(container, { navigate, showToast }) {
     const cancelBtn = document.getElementById('cat-cancel-edit');
     const heading = document.getElementById('cat-form-heading');
 
-    async function persistGroupOrder(ids) {
+    function syncGroupRowStates(groupType, markDirty = true) {
+      const tbody = host.querySelector(`.cat-sortable-list[data-group="${groupType}"]`);
+      if (!tbody) return;
+      const rows = Array.from(tbody.querySelectorAll('tr[data-cat-id]'));
+      rows.forEach((tr, idx) => {
+        const posEl = tr.querySelector('.cat-row-pos');
+        if (posEl) posEl.textContent = `${idx + 1}.`;
+        const upBtn = tr.querySelector('.move-cat-btn[data-dir="-1"]');
+        const downBtn = tr.querySelector('.move-cat-btn[data-dir="1"]');
+        if (upBtn) upBtn.disabled = idx === 0;
+        if (downBtn) downBtn.disabled = idx === rows.length - 1;
+      });
+      if (markDirty) {
+        const saveBtn = host.querySelector(`.cat-save-order-btn[data-group="${groupType}"]`);
+        const resetBtn = host.querySelector(`.cat-reset-order-btn[data-group="${groupType}"]`);
+        const statusEl = host.querySelector(`.cat-order-status[data-group="${groupType}"]`);
+        if (saveBtn) saveBtn.disabled = false;
+        if (resetBtn) resetBtn.classList.remove('hidden');
+        if (statusEl) statusEl.textContent = 'Ada perubahan urutan belum disimpan';
+      }
+    }
+
+    async function persistGroupOrder(groupType, ids) {
+      const saveBtn = host.querySelector(`.cat-save-order-btn[data-group="${groupType}"]`);
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Menyimpan...';
+      }
       try {
         await api.adminReorderCategories(ids);
         showToast('Urutan kategori berhasil disimpan.');
@@ -1359,53 +1842,97 @@ export async function mountAdmin(container, { navigate, showToast }) {
         renderDashboard();
       } catch (err) {
         showToast(err.message);
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = 'Simpan Urutan';
+        }
       }
     }
 
-    // Arrow buttons (↑ / ↓) reordering
+    // Arrow buttons (↑ / ↓) reordering in-place without jumping scroll
     host.querySelectorAll('.move-cat-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const group = btn.getAttribute('data-group');
-        const id = Number(btn.getAttribute('data-id'));
         const dir = Number(btn.getAttribute('data-dir'));
-        const list = (group === 'film' ? filmCats : bookCats).map((c) => c.id);
-        const idx = list.indexOf(id);
-        const swapIdx = idx + dir;
-        if (idx === -1 || swapIdx < 0 || swapIdx >= list.length) return;
-        [list[idx], list[swapIdx]] = [list[swapIdx], list[idx]];
-        persistGroupOrder(list);
+        const row = btn.closest('tr[data-cat-id]');
+        if (!row) return;
+        if (dir < 0 && row.previousElementSibling) {
+          row.previousElementSibling.before(row);
+        } else if (dir > 0 && row.nextElementSibling) {
+          row.nextElementSibling.after(row);
+        } else {
+          return;
+        }
+        syncGroupRowStates(group, true);
       });
     });
 
-    // Drag & Drop row reordering per group
+    // Drag & Drop row reordering per group (handled on tbody so dropping anywhere on row works)
     let draggedRow = null;
+    let movedDuringDrag = false;
     host.querySelectorAll('.cat-sortable-list tr[draggable="true"]').forEach((row) => {
       row.addEventListener('dragstart', (e) => {
         draggedRow = row;
+        movedDuringDrag = false;
         row.style.opacity = '0.45';
         e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', row.getAttribute('data-cat-id') || '');
       });
       row.addEventListener('dragend', () => {
+        const group = row.getAttribute('data-group');
         row.style.opacity = '';
         draggedRow = null;
+        if (movedDuringDrag && group) {
+          syncGroupRowStates(group, true);
+        }
+        movedDuringDrag = false;
       });
-      row.addEventListener('dragover', (e) => {
-        if (!draggedRow || draggedRow === row) return;
-        if (draggedRow.getAttribute('data-group') !== row.getAttribute('data-group')) return;
+    });
+
+    host.querySelectorAll('.cat-sortable-list').forEach((tbody) => {
+      const group = tbody.getAttribute('data-group');
+      tbody.addEventListener('dragover', (e) => {
+        if (!draggedRow || draggedRow.getAttribute('data-group') !== group) return;
         e.preventDefault();
-        const rect = row.getBoundingClientRect();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        const targetRow = e.target.closest('tr[data-cat-id]');
+        if (!targetRow || targetRow === draggedRow || targetRow.getAttribute('data-group') !== group) return;
+        const rect = targetRow.getBoundingClientRect();
         const after = e.clientY > rect.top + rect.height / 2;
-        if (after) row.after(draggedRow);
-        else row.before(draggedRow);
+        if (after) {
+          if (targetRow.nextElementSibling !== draggedRow) {
+            targetRow.after(draggedRow);
+            movedDuringDrag = true;
+          }
+        } else if (targetRow.previousElementSibling !== draggedRow) {
+          targetRow.before(draggedRow);
+          movedDuringDrag = true;
+        }
       });
-      row.addEventListener('drop', (e) => {
-        if (!draggedRow) return;
+      tbody.addEventListener('drop', (e) => {
+        if (!draggedRow || draggedRow.getAttribute('data-group') !== group) return;
         e.preventDefault();
-        const tbody = row.closest('.cat-sortable-list');
+        movedDuringDrag = false;
+        syncGroupRowStates(group, true);
+      });
+    });
+
+    // Explicit Save Order & Cancel buttons
+    host.querySelectorAll('.cat-save-order-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const group = btn.getAttribute('data-group');
+        const tbody = host.querySelector(`.cat-sortable-list[data-group="${group}"]`);
+        if (!tbody) return;
         const newIds = Array.from(tbody.querySelectorAll('tr[data-cat-id]')).map((tr) =>
           Number(tr.getAttribute('data-cat-id'))
         );
-        persistGroupOrder(newIds);
+        if (newIds.length > 0) persistGroupOrder(group, newIds);
+      });
+    });
+
+    host.querySelectorAll('.cat-reset-order-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        renderDashboard();
       });
     });
 
@@ -1635,6 +2162,16 @@ export async function mountAdmin(container, { navigate, showToast }) {
                 </div>
                 <textarea id="edit-acc-bio-input" name="bio" maxlength="250" class="textarea-input" rows="3" placeholder="Contoh: Perpustakaan Jalanan Adventure Book merupakan perpustakaan kolektif yang bermula di Taman Honda...">${esc((acc.bio || '').slice(0, 250))}</textarea>
               </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label>URL Instagram (Opsional)</label>
+                  <input name="instagram_url" type="text" maxlength="200" class="text-input" value="${esc(acc.instagram_url || '')}" placeholder="https://instagram.com/namakolektif">
+                </div>
+                <div class="form-group">
+                  <label>URL Threads (Opsional)</label>
+                  <input name="threads_url" type="text" maxlength="200" class="text-input" value="${esc(acc.threads_url || '')}" placeholder="https://www.threads.net/@namakolektif">
+                </div>
+              </div>
               <button type="submit" class="btn btn-primary">Simpan Perubahan Akun</button>
             </form>
           </div>
@@ -1791,12 +2328,18 @@ export async function mountAdmin(container, { navigate, showToast }) {
 
             <div class="form-group">
               <label for="ap-name">${L('Nama Website *', 'Website Name *')}</label>
-              <input id="ap-name" name="site_name" class="text-input" required value="${esc(b.site_name || 'Arsip Bawah Tanah')}">
+              <input id="ap-name" name="site_name" class="text-input" required value="${esc(b.site_name || 'Pustaka Jaringan')}">
             </div>
 
-            <div class="form-group">
-              <label for="ap-tag">${L('Tagline Header', 'Header Tagline')}</label>
-              <input id="ap-tag" name="site_tagline" class="text-input" value="${esc(b.site_tagline || '')}">
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="ap-tag">${L('Tagline Header (ID)', 'Header Tagline (ID)')}</label>
+                <input id="ap-tag" name="site_tagline" class="text-input" value="${esc(b.site_tagline || '')}">
+              </div>
+              <div class="form-group">
+                <label for="ap-tag-en">${L('Tagline Header (EN)', 'Header Tagline (EN)')}</label>
+                <input id="ap-tag-en" name="site_tagline_en" class="text-input" value="${esc(b.site_tagline_en || 'Street Library Network Digital Archive')}">
+              </div>
             </div>
 
             <div class="form-group">
@@ -1813,9 +2356,15 @@ export async function mountAdmin(container, { navigate, showToast }) {
                 : ''
             }
 
-            <div class="form-group">
-              <label for="ap-ann">${L('Banner Pengumuman Atas (Opsional)', 'Top Announcement Banner (Optional)')}</label>
-              <input id="ap-ann" name="header_announcement" class="text-input" value="${esc(b.header_announcement || '')}" placeholder="${L('Contoh: Kirim arsip buku/zine ke kolektif kami...', 'e.g., Open call for independent zines & films...')}">
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="ap-ann">${L('Banner Pengumuman Atas (ID, Opsional)', 'Top Announcement Banner (ID, Optional)')}</label>
+                <input id="ap-ann" name="header_announcement" class="text-input" value="${esc(b.header_announcement || '')}" placeholder="${L('Contoh: Kirim arsip buku/zine ke kolektif kami...', 'e.g., Open call for independent zines...')}">
+              </div>
+              <div class="form-group">
+                <label for="ap-ann-en">${L('Banner Pengumuman Atas (EN, Opsional)', 'Top Announcement Banner (EN, Optional)')}</label>
+                <input id="ap-ann-en" name="header_announcement_en" class="text-input" value="${esc(b.header_announcement_en || '')}" placeholder="e.g., Open call for independent zines &amp; films...">
+              </div>
             </div>
 
             <div class="form-group">
@@ -1831,6 +2380,13 @@ export async function mountAdmin(container, { navigate, showToast }) {
               <label style="display:flex;align-items:center;gap:8px;font-weight:600;">
                 <input type="checkbox" id="ap-show-search" ${b.header_show_search !== false ? 'checked' : ''}>
                 ${L('Tampilkan kolom pencarian di Header', 'Show search bar in Header')}
+              </label>
+            </div>
+
+            <div class="form-group">
+              <label style="display:flex;align-items:center;gap:8px;font-weight:600;">
+                <input type="checkbox" id="ap-show-portal" ${b.header_show_portal !== false ? 'checked' : ''}>
+                ${L('Tampilkan tombol Portal Pengelola di Header', 'Show CMS Portal button in Header')}
               </label>
             </div>
 
@@ -1853,34 +2409,72 @@ export async function mountAdmin(container, { navigate, showToast }) {
 
           <!-- FOOTER SETTINGS -->
           <div class="panel-card">
-            <h2>${L('Tampilan Footer', 'Footer Settings')}</h2>
+            <h2>${L('Tampilan Footer (3 Kolom Zine)', 'Footer Settings (3-Column Zine)')}</h2>
             <p style="color:var(--text-muted);margin-top:-6px;font-size:0.86rem;">
-              ${L('Atur judul, deskripsi, teks kolofon/hak cipta, serta daftar tautan di bagian bawah situs.', 'Configure footer brand, descriptions, copyright/colophon line, and footer links.')}
+              ${L('Atur judul, subjudul, deskripsi manifesto, badge stempel, teks kredit bawah, pita linocut, statistik jejaring, serta tautan tambahan.', 'Configure footer brand, subtitle, manifesto, stamp badge, credit line, linocut ribbon, live stats, and extra links.')}
             </p>
 
             <div class="form-group">
               <label for="ap-fbrand">${L('Judul Footer', 'Footer Brand Title')}</label>
-              <input id="ap-fbrand" name="footer_brand" class="text-input" value="${esc(b.footer_brand || b.site_name || 'Arsip Bawah Tanah')}">
+              <input id="ap-fbrand" name="footer_brand" class="text-input" value="${esc(b.footer_brand || b.site_name || 'Pustaka Jaringan')}">
+            </div>
+
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="ap-fsub">${L('Subjudul Footer (ID)', 'Footer Subtitle (ID)')}</label>
+                <input id="ap-fsub" name="footer_subbrand" class="text-input" value="${esc(b.footer_subbrand || 'Ruang Arsip Digital & Kolektif Literasi Terbuka')}">
+              </div>
+              <div class="form-group">
+                <label for="ap-fsub-en">${L('Subjudul Footer (EN)', 'Footer Subtitle (EN)')}</label>
+                <input id="ap-fsub-en" name="footer_subbrand_en" class="text-input" value="${esc(b.footer_subbrand_en || 'Open Digital Archive & Literacy Collective')}">
+              </div>
             </div>
 
             <div class="form-group">
-              <label for="ap-fdesc">${L('Deskripsi Footer (Bahasa Indonesia)', 'Footer Description (Indonesian)')}</label>
+              <label for="ap-fdesc">${L('Deskripsi / Manifesto Footer (ID)', 'Footer Manifesto (ID)')}</label>
               <textarea id="ap-fdesc" name="footer_desc" class="textarea-input" rows="3">${esc(b.footer_desc || '')}</textarea>
             </div>
 
             <div class="form-group">
-              <label for="ap-fdesc-en">${L('Deskripsi Footer (Bahasa Inggris)', 'Footer Description (English)')}</label>
+              <label for="ap-fdesc-en">${L('Deskripsi / Manifesto Footer (EN)', 'Footer Manifesto (EN)')}</label>
               <textarea id="ap-fdesc-en" name="footer_desc_en" class="textarea-input" rows="3">${esc(b.footer_desc_en || '')}</textarea>
             </div>
 
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="ap-fstamp">${L('Teks Stempel / Badge Manifesto (ID)', 'Manifesto Stamp Badge (ID)')}</label>
+                <input id="ap-fstamp" name="footer_stamp" class="text-input" value="${esc(b.footer_stamp || 'Dirawat dengan cinta, bukan milik negara')}">
+              </div>
+              <div class="form-group">
+                <label for="ap-fstamp-en">${L('Teks Stempel / Badge Manifesto (EN)', 'Manifesto Stamp Badge (EN)')}</label>
+                <input id="ap-fstamp-en" name="footer_stamp_en" class="text-input" value="${esc(b.footer_stamp_en || 'Cared for with love, not state-owned')}">
+              </div>
+            </div>
+
             <div class="form-group">
-              <label for="ap-fcopy">${L('Teks Kolofon / Hak Cipta (Opsional)', 'Copyright / Colophon Line (Optional)')}</label>
-              <input id="ap-fcopy" name="footer_copyright" class="text-input" value="${esc(b.footer_copyright || '')}" placeholder="© 2026 Arsip Bawah Tanah — Dikelola secara kolektif.">
+              <label for="ap-fcopy">${L('Teks Kredit / Bottom Bar (ID)', 'Bottom Credit Line (ID)')}</label>
+              <input id="ap-fcopy" name="footer_copyright" class="text-input" value="${esc(b.footer_copyright || '© Pustaka Jaringan — Dari Jalanan untuk Pengetahuan Publik. Bebas digandakan dan disebarluaskan untuk kepentingan non-komersial.')}">
+            </div>
+
+            <div class="form-group">
+              <label for="ap-fcopy-en">${L('Teks Kredit / Bottom Bar (EN)', 'Bottom Credit Line (EN)')}</label>
+              <input id="ap-fcopy-en" name="footer_copyright_en" class="text-input" value="${esc(b.footer_copyright_en || '© Pustaka Jaringan — From the Streets for Public Knowledge. Free to copy and share for non-commercial purposes.')}">
+            </div>
+
+            <div class="form-group" style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;background:var(--bg-subtle);border:1px solid var(--border);">
+              <label style="display:flex;align-items:center;gap:8px;font-weight:600;margin:0;">
+                <input type="checkbox" id="ap-show-ribbon" ${b.footer_show_ribbon !== false ? 'checked' : ''}>
+                ${L('Tampilkan pita grafis linocut di atas Footer', 'Show decorative linocut ribbon above Footer')}
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;font-weight:600;margin:0;">
+                <input type="checkbox" id="ap-show-stats" ${b.footer_show_stats !== false ? 'checked' : ''}>
+                ${L('Tampilkan 3 kartu statistik live (Kolektif, Buku, Film) di Footer', 'Show 3 live stat cards (Collectives, Books, Films) in Footer')}
+              </label>
             </div>
 
             <div class="form-group">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <label style="margin:0;">${L('Tautan Footer', 'Footer Links')}</label>
+                <label style="margin:0;">${L('Tautan Tambahan di Kolom Jelajahi (Opsional)', 'Extra Links in Explore Column (Optional)')}</label>
                 <button type="button" class="btn btn-sm" id="ap-add-link-btn">+ ${L('Tambah Tautan', 'Add Link')}</button>
               </div>
               <div id="ap-footer-links-list" style="display:flex;flex-direction:column;gap:8px;"></div>
@@ -1987,6 +2581,9 @@ export async function mountAdmin(container, { navigate, showToast }) {
       const fd = new FormData(form);
       const selectedNav = Array.from(form.querySelectorAll('.ap-nav-check:checked')).map((el) => el.value);
       fd.set('header_show_search', document.getElementById('ap-show-search').checked ? '1' : '0');
+      fd.set('header_show_portal', document.getElementById('ap-show-portal').checked ? '1' : '0');
+      fd.set('footer_show_ribbon', document.getElementById('ap-show-ribbon').checked ? '1' : '0');
+      fd.set('footer_show_stats', document.getElementById('ap-show-stats').checked ? '1' : '0');
       fd.set('header_nav_json', JSON.stringify(selectedNav));
       fd.set('footer_links_json', JSON.stringify(footerLinks.filter((l) => l.label.trim() && l.url.trim())));
 
@@ -2326,6 +2923,9 @@ export async function mountAdmin(container, { navigate, showToast }) {
     const defaultColophonTitle = `${siteName} — ruang arsip digital bersama non-komersial.`;
     const defaultColophonText =
       'Hak cipta (termasuk hak moral) atas pengelolaan, penyuntingan, tata letak, hasil digitalisasi, dan desain situs ini, kecuali dinyatakan sebaliknya, kami tiadakan. Semua publikasi yang ditampilkan di sini tetap menjadi milik pencipta, penerbit, dan kontributor masing-masing. Jika terdapat kekeliruan atau keberatan mengenai hak atas karya, hubungi kami di';
+    const defaultJoinTitle = 'Gabung Jejaring';
+    const defaultJoinText =
+      'Punya koleksi perpustakaan jalanan atau film independen yang ingin didigitalisasi? Kirim pesan ke email kami untuk mulai mengelola arsip bersama.';
 
     host.innerHTML = `
       <div id="about-cms-msg"></div>
@@ -2396,6 +2996,21 @@ export async function mountAdmin(container, { navigate, showToast }) {
           </div>
         </div>
 
+        <div class="panel-card">
+          <h2>${L('Bagian 3 — Kartu Sidebar "Gabung Jejaring"', 'Section 3 — "Join the Network" Sidebar Card')}</h2>
+          <p style="color:var(--text-muted);margin-top:-6px;font-size:0.86rem;">
+            ${L('Ajakan kolaborasi untuk kolektif baru. Alamat email otomatis mengambil dari Email Redaksi di atas.', 'Collaboration invitation for new collectives. Contact email automatically syncs from Editorial Email above.')}
+          </p>
+          <div class="form-group">
+            <label for="ab-join-title">${L('Judul Kartu Gabung Jejaring', 'Join Network Card Title')}</label>
+            <input id="ab-join-title" name="about_join_title" maxlength="80" class="text-input" value="${esc(b.about_join_title || defaultJoinTitle)}">
+          </div>
+          <div class="form-group">
+            <label for="ab-join-text">${L('Teks Ajakan Gabung Jejaring', 'Join Network Invitation Text')}</label>
+            <textarea id="ab-join-text" name="about_join_text" maxlength="500" class="textarea-input" rows="3">${esc(b.about_join_text || defaultJoinText)}</textarea>
+          </div>
+        </div>
+
         <div style="display:flex;justify-content:flex-end;">
           <button type="submit" class="btn btn-primary" id="about-cms-save-btn">${L('Simpan Halaman Tentang', 'Save About Page')}</button>
         </div>
@@ -2420,6 +3035,8 @@ export async function mountAdmin(container, { navigate, showToast }) {
           about_copyright_box: fd.get('about_copyright_box'),
           about_colophon_title: fd.get('about_colophon_title'),
           about_colophon_text: fd.get('about_colophon_text'),
+          about_join_title: fd.get('about_join_title'),
+          about_join_text: fd.get('about_join_text'),
           contact_email: fd.get('contact_email'),
         });
         state.branding = { ...(state.branding || {}), ...(res.about || {}) };
@@ -2469,7 +3086,57 @@ export async function mountAdmin(container, { navigate, showToast }) {
           </table>
         </div>
       </div>
+
+      ${
+        isMaster()
+          ? `
+        <div class="panel-card" style="margin-top:20px;">
+          <h2 style="margin-bottom:6px;">${L('Kontrol & Reset Statistik (Khusus Master)', 'Statistics Reset Control (Master Only)')}</h2>
+          <p style="color:var(--text-muted);margin:0 0 14px;font-size:0.86rem;">
+            ${L(
+              'Gunakan untuk mereset angka dilihat/pembaca/unduhan ke 0 sebelum rilis produksi. Untuk mengatur angka per buku atau film secara spesifik, klik tombol "Statistik" di tab Kelola Buku atau Kelola Film. Semua perubahan otomatis tercatat di Log Aktivitas.',
+              'Reset views/readers/downloads to 0 before going live. To edit numbers for an individual book or film, click "Stats" inside Manage Books or Manage Films. Every action is recorded in Activity Log.'
+            )}
+          </p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm bulk-reset-stats-btn" data-target="books">${L('Reset Statistik Semua Buku', 'Reset All Book Stats')}</button>
+            <button type="button" class="btn btn-sm bulk-reset-stats-btn" data-target="films">${L('Reset Statistik Semua Film', 'Reset All Film Stats')}</button>
+            <button type="button" class="btn btn-danger btn-sm bulk-reset-stats-btn" data-target="all">${L('Reset Semua Statistik (Buku & Film)', 'Reset All Stats (Books & Films)')}</button>
+          </div>
+        </div>
+      `
+          : ''
+      }
     `;
+
+    host.querySelectorAll('.bulk-reset-stats-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const target = btn.getAttribute('data-target');
+        const label =
+          target === 'books'
+            ? L('Semua Buku', 'All Books')
+            : target === 'films'
+            ? L('Semua Film', 'All Films')
+            : L('Semua Buku & Film', 'All Books & Films');
+        const ok = await showConfirmDialog({
+          title: L(`Reset Statistik (${label})`, `Reset Statistics (${label})`),
+          message: L(
+            `Yakin ingin mereset angka dilihat, pembaca, unduhan, dan dibagikan untuk ${label} menjadi 0? Aksi ini akan tercatat di Log Aktivitas.`,
+            `Reset views, readers, downloads, and shares for ${label} to 0? This action will be recorded in the Activity Log.`
+          ),
+          confirmText: L('Ya, Reset ke 0', 'Yes, Reset to 0'),
+        });
+        if (!ok) return;
+        try {
+          const res = await api.adminResetAllStats(target);
+          showToast(res.message);
+          await loadCmsData();
+          renderDashboard();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
   }
 
   // =========================================================================
@@ -2516,6 +3183,16 @@ export async function mountAdmin(container, { navigate, showToast }) {
                 <small id="sp-bio-counter" style="font-family:var(--font-mono);font-size:0.74rem;color:var(--text-muted);">${(admin.bio || '').length} / 250</small>
               </div>
               <textarea id="sp-bio" name="bio" maxlength="250" class="textarea-input" rows="3" placeholder="${L('Ceritakan singkat tentang perpustakaan jalanan atau kolektif Anda...', 'Briefly introduce your street library or collective...')}">${esc((admin.bio || '').slice(0, 250))}</textarea>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="sp-instagram">${L('URL Instagram (Opsional)', 'Instagram URL (Optional)')}</label>
+                <input id="sp-instagram" name="instagram_url" type="text" maxlength="200" class="text-input" value="${esc(admin.instagram_url || '')}" placeholder="https://instagram.com/namakolektif">
+              </div>
+              <div class="form-group">
+                <label for="sp-threads">${L('URL Threads (Opsional)', 'Threads URL (Optional)')}</label>
+                <input id="sp-threads" name="threads_url" type="text" maxlength="200" class="text-input" value="${esc(admin.threads_url || '')}" placeholder="https://www.threads.net/@namakolektif">
+              </div>
             </div>
             <div class="form-group">
               <label for="sp-avatar">${L('Upload Logo / Foto Profil (Opsional)', 'Upload Profile Logo / Photo (Optional)')}</label>

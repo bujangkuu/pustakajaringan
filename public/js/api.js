@@ -90,6 +90,8 @@ export const api = {
     request(`/api/admin/books/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   adminTransferBookOwner: (id, owner_id) =>
     request(`/api/admin/books/${id}/owner`, { method: 'PATCH', body: JSON.stringify({ owner_id }) }),
+  adminUpdateBookStats: (id, payload) =>
+    request(`/api/admin/books/${id}/stats`, { method: 'PATCH', body: JSON.stringify(payload) }),
   adminDeleteBook: (id) => request(`/api/admin/books/${id}`, { method: 'DELETE' }),
 
   adminFilms: (params = {}) => {
@@ -102,6 +104,10 @@ export const api = {
     request(`/api/admin/films/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   adminTransferFilmOwner: (id, owner_id) =>
     request(`/api/admin/films/${id}/owner`, { method: 'PATCH', body: JSON.stringify({ owner_id }) }),
+  adminUpdateFilmStats: (id, payload) =>
+    request(`/api/admin/films/${id}/stats`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  adminResetAllStats: (target = 'all') =>
+    request('/api/admin/stats/reset-all', { method: 'POST', body: JSON.stringify({ target }) }),
   adminDeleteFilm: (id) => request(`/api/admin/films/${id}`, { method: 'DELETE' }),
 
   // Exclusive Master Endpoints

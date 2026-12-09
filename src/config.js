@@ -26,10 +26,17 @@ function getOrCreateSecret() {
   return secret;
 }
 
+const defaultSiteUrl = (process.env.SITE_URL || `http://localhost:${process.env.PORT || 3000}`).replace(/\/$/, '');
+const parsedOrigins = String(process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim().replace(/\/$/, '').toLowerCase())
+  .filter(Boolean);
+
 export const CONFIG = {
   PORT: Number(process.env.PORT || 3000),
   HOST: process.env.HOST || '0.0.0.0',
-  SITE_URL: (process.env.SITE_URL || `http://localhost:${process.env.PORT || 3000}`).replace(/\/$/, ''),
+  SITE_URL: defaultSiteUrl,
+  ALLOWED_ORIGINS: parsedOrigins.length > 0 ? parsedOrigins : [defaultSiteUrl.toLowerCase(), 'http://127.0.0.1:3000', 'http://localhost:3000'],
   MAX_UPLOAD_MB: Number(process.env.MAX_UPLOAD_MB || 50),
   SESSION_SECRET: getOrCreateSecret(),
   SESSION_TTL_MS: 1000 * 60 * 60 * 24 * 7, // 7 days
