@@ -1,6 +1,7 @@
 node_modules/
-data/*.sqlite
-data/*.sqlite-*
+data/*.sqlite-wal
+data/*.sqlite-shm
+data/*.sqlite-journal
 data/.secret
 .env
 *.log
