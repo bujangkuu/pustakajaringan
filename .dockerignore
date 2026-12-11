@@ -1,0 +1,13 @@
+node_modules
+.git
+.gitignore
+.env
+data/*.sqlite-wal
+data/*.sqlite-shm
+data/*.sqlite-journal
+data/.secret
+*.log
+Adminchild.md
+adminchild.md
+BRD_eBook_Arsip_Bawah_Tanah.md
+scripts/
