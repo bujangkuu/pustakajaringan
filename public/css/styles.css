@@ -144,6 +144,13 @@ button, input, select, textarea {
   color: inherit;
 }
 
+input:not([type='checkbox']):not([type='radio']),
+select,
+textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+
 button {
   cursor: pointer;
 }
@@ -1799,11 +1806,25 @@ body.reader-active .main-content {
 }
 
 .fb-shell.fb-fullpage,
-.fb-shell:fullscreen {
+.fb-shell:fullscreen,
+.fb-shell.fb-expanded-overlay {
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   border-radius: 0;
   border: none;
+}
+
+.fb-shell.fb-expanded-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  overflow-y: auto;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+body.fb-overlay-open {
+  overflow: hidden;
 }
 
 /* Top Floating Bar */
@@ -2075,6 +2096,8 @@ body.reader-active .main-content {
 .fb-viewport {
   position: relative;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   height: 100%;
   display: flex;
   align-items: center;
@@ -4705,13 +4728,19 @@ body {
   .admin-header {
     flex-direction: column;
     align-items: flex-start;
+    gap: 12px;
+  }
+
+  .admin-header > div:last-child {
+    width: 100%;
+    justify-content: flex-start;
   }
 
   .admin-tabs {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 8px;
-    scrollbar-width: thin;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
+    padding-bottom: 10px;
   }
 
   .admin-tabs .pill {
@@ -5374,16 +5403,17 @@ body {
   }
 
   .fb-capsule {
-    padding: 4px 8px;
-    gap: 2px;
+    padding: 6px 8px;
+    gap: 4px;
+    width: 100%;
     max-width: 100%;
-    overflow-x: auto;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    scrollbar-width: none;
+    border-radius: 16px;
+    overflow: visible;
+    flex-wrap: wrap;
+    justify-content: center;
   }
 
-  .fb-capsule::-webkit-scrollbar {
+  .fb-divider {
     display: none;
   }
 
@@ -11065,8 +11095,8 @@ body {
   z-index: 440;
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: 296px;
+  gap: 8px;
+  max-width: 336px;
   padding: 7px 10px 7px 8px;
   background: #FAF7F2;
   color: #1F1E1C;
@@ -11076,6 +11106,21 @@ body {
   box-sizing: border-box;
 }
 
+.pj-music-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border: 1.5px solid #1F1E1C;
+  background: #F3F0EA;
+}
+
+[data-theme='dark'] .pj-music-avatar {
+  border-color: #DDA142;
+}
+
+.pj-music-mute-btn,
 .pj-music-next-btn {
   width: 28px;
   height: 28px;
@@ -11091,17 +11136,30 @@ body {
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
+.pj-music-mute-btn.is-muted {
+  color: #C94F36;
+  border-color: #C94F36;
+}
+
+.pj-music-mute-btn:hover,
 .pj-music-next-btn:hover {
   background: #C94F36;
   border-color: #1F1E1C;
   color: #FAF7F2;
 }
 
+[data-theme='dark'] .pj-music-mute-btn,
 [data-theme='dark'] .pj-music-next-btn {
   border-color: #3D3731;
   color: #F2ECE1;
 }
 
+[data-theme='dark'] .pj-music-mute-btn.is-muted {
+  color: #DDA142;
+  border-color: #DDA142;
+}
+
+[data-theme='dark'] .pj-music-mute-btn:hover,
 [data-theme='dark'] .pj-music-next-btn:hover {
   background: #DDA142;
   border-color: #DDA142;
@@ -11220,11 +11278,21 @@ body {
 }
 
 @media (max-width: 768px) {
+  html,
+  body,
+  .main-content {
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+  .main-content {
+    padding-bottom: calc(var(--bottom-nav-h, 64px) + 84px);
+  }
   .pj-music-widget {
     left: 12px;
     bottom: calc(var(--bottom-nav-h, 64px) + 12px);
-    max-width: calc(100vw - 84px);
-    padding: 6px 10px 6px 7px;
+    max-width: calc(100vw - 24px);
+    padding: 6px 8px 6px 7px;
+    gap: 7px;
   }
   .fb-autoplay-popover {
     left: auto;

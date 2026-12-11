@@ -458,8 +458,10 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
     state.autoPlayRaf = requestAnimationFrame(runAutoPlayFrame);
   }
 
-  // Read Aloud (Web Speech API)
+  // Read Aloud (Web Speech API — Chrome, Google App & Safari safe)
+  let speechStartTimer = 0;
   function stopSpeech() {
+    clearTimeout(speechStartTimer);
     state.speaking = false;
     if ('speechSynthesis' in window) {
       try {
@@ -480,30 +482,49 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
       showToast('Halaman bergambar ini tidak memiliki teks untuk dibacakan.');
       return;
     }
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = book.language === 'en' ? 'en-US' : 'id-ID';
-    u.rate = state.ttsRate;
-    u.onstart = () => {
-      if (state.destroyed) return;
-      state.speaking = true;
-      ttsPill.classList.remove('hidden');
-      ttsBtn.classList.add('active');
-      ttsStatus.textContent = `Hal. ${state.currentIndex + 1} / ${state.totalPages}`;
-    };
-    u.onend = () => {
-      if (state.destroyed) return;
-      if (state.speaking && state.currentIndex < state.totalPages - 1) {
-        flipNextPage();
-        setTimeout(() => {
-          if (state.speaking && !state.destroyed) startSpeech();
-        }, 780);
-      } else {
+    clearTimeout(speechStartTimer);
+    try {
+      window.speechSynthesis.cancel();
+    } catch {}
+    state.speaking = true;
+    ttsPill.classList.remove('hidden');
+    ttsBtn.classList.add('active');
+    ttsStatus.textContent = `Hal. ${state.currentIndex + 1} / ${state.totalPages}`;
+
+    speechStartTimer = setTimeout(() => {
+      if (state.destroyed || !state.speaking) return;
+      try {
+        const u = new SpeechSynthesisUtterance(text);
+        const targetLang = book.language === 'en' ? 'en-US' : 'id-ID';
+        u.lang = targetLang;
+        u.rate = state.ttsRate;
+        const voices = window.speechSynthesis.getVoices?.() || [];
+        const matchedVoice = voices.find((v) => v.lang?.toLowerCase().startsWith(targetLang.slice(0, 2).toLowerCase()));
+        if (matchedVoice) u.voice = matchedVoice;
+        u.onstart = () => {
+          if (state.destroyed) return;
+          state.speaking = true;
+          ttsPill.classList.remove('hidden');
+          ttsBtn.classList.add('active');
+          ttsStatus.textContent = `Hal. ${state.currentIndex + 1} / ${state.totalPages}`;
+        };
+        u.onend = () => {
+          if (state.destroyed) return;
+          if (state.speaking && state.currentIndex < state.totalPages - 1) {
+            flipNextPage();
+            setTimeout(() => {
+              if (state.speaking && !state.destroyed) startSpeech();
+            }, 780);
+          } else {
+            stopSpeech();
+          }
+        };
+        u.onerror = () => stopSpeech();
+        window.speechSynthesis.speak(u);
+      } catch {
         stopSpeech();
       }
-    };
-    u.onerror = () => stopSpeech();
-    window.speechSynthesis.speak(u);
+    }, 60);
   }
 
   // =========================================================================
@@ -616,19 +637,15 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
   // =========================================================================
 
   function computeBookGeometry() {
-    const isSingle = state.layoutMode === 'single' || state.totalPages === 1;
     const isNarrow = window.innerWidth < 768;
-    const sidePad = isNarrow ? 28 : 124;
+    const isSingle = state.layoutMode === 'single' || state.totalPages === 1 || isNarrow;
+    const sidePad = isNarrow ? 24 : 112;
     const vertPad = 18;
 
-    const availW = Math.max(280, stageEl.clientWidth - sidePad);
-    // Fill ~82-85% of viewport height (stageEl is already ~85vh!)
-    const targetH = Math.max(
-      360,
-      Math.min(stageEl.clientHeight - vertPad, Math.round(window.innerHeight * 0.84))
-    );
+    const availW = Math.max(200, stageEl.clientWidth - sidePad);
+    const availH = Math.max(240, Math.min(stageEl.clientHeight - vertPad, Math.round(window.innerHeight * 0.84)));
 
-    let pageH = targetH;
+    let pageH = availH;
     let pageW = Math.round(pageH * state.pageRatio);
 
     if (isSingle) {
@@ -637,15 +654,19 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
         pageH = Math.round(pageW / state.pageRatio);
       }
     } else {
-      // Spread mode: 2 pages side-by-side
+      // Spread mode: 2 pages side-by-side guaranteed to fit inside availW & availH
       if (pageW * 2 > availW) {
         pageW = Math.floor(availW / 2);
         pageH = Math.round(pageW / state.pageRatio);
       }
+      if (pageH > availH) {
+        pageH = availH;
+        pageW = Math.round(pageH * state.pageRatio);
+      }
     }
 
-    pageW = Math.max(210, Math.round(pageW * state.zoom));
-    pageH = Math.max(290, Math.round(pageH * state.zoom));
+    pageW = Math.max(150, Math.round(pageW * state.zoom));
+    pageH = Math.max(210, Math.round(pageH * state.zoom));
 
     return {
       isSingle,
@@ -894,6 +915,16 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
 
   layoutBtn.addEventListener('click', () => {
     stopAutoPlay();
+    if (window.innerWidth < 768) {
+      state.layoutMode = 'single';
+      updateLayoutButton();
+      showToast(
+        getLang() === 'en'
+          ? '2-page spread view is available on tablet/desktop screens.'
+          : 'Tampilan 2 halaman tersedia pada layar tablet/desktop.'
+      );
+      return;
+    }
     state.layoutMode = state.layoutMode === 'spread' ? 'single' : 'spread';
     updateLayoutButton();
     if (state.showThumbs) toggleThumbnails(false);
@@ -1022,21 +1053,53 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
     if (!Number.isNaN(val)) goToPageIndex(val - 1);
   });
 
+  function syncFullscreenButton(isFs) {
+    fsBtn.classList.toggle('active', isFs);
+    fsBtn.innerHTML = isFs ? ICONS.exitFullscreen : ICONS.fullscreen;
+    fsBtn.title = isFs ? t('readerExitFullscreen') : t('readerFullscreen');
+  }
+
+  function setExpandedOverlay(open) {
+    shell.classList.toggle('fb-expanded-overlay', open);
+    document.body.classList.toggle('fb-overlay-open', open);
+    syncFullscreenButton(open);
+    setTimeout(() => {
+      if (!state.destroyed && !state.showThumbs) buildPageFlip();
+    }, 150);
+  }
+
   async function toggleFullscreen() {
-    try {
-      if (!document.fullscreenElement) await shell.requestFullscreen();
-      else await document.exitFullscreen();
-    } catch {
-      showToast('Mode layar penuh tidak didukung pada browser ini.');
+    const nativeFsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (shell.classList.contains('fb-expanded-overlay')) {
+      setExpandedOverlay(false);
+      return;
     }
+    if (nativeFsEl) {
+      try {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+      } catch {
+        setExpandedOverlay(false);
+      }
+      return;
+    }
+
+    const reqFs = shell.requestFullscreen || shell.webkitRequestFullscreen;
+    if (typeof reqFs === 'function') {
+      try {
+        await reqFs.call(shell);
+        return;
+      } catch {
+        // Fallback for Safari / iOS when native fullscreen is disallowed
+      }
+    }
+    setExpandedOverlay(true);
   }
   fsBtn.addEventListener('click', toggleFullscreen);
 
   const onFullscreenChange = () => {
-    const isFs = document.fullscreenElement === shell;
-    fsBtn.classList.toggle('active', isFs);
-    fsBtn.innerHTML = isFs ? ICONS.exitFullscreen : ICONS.fullscreen;
-    fsBtn.title = isFs ? t('readerExitFullscreen') : t('readerFullscreen');
+    const isFs = (document.fullscreenElement || document.webkitFullscreenElement) === shell || shell.classList.contains('fb-expanded-overlay');
+    syncFullscreenButton(isFs);
     setTimeout(() => {
       if (!state.destroyed && !state.showThumbs) buildPageFlip();
     }, 150);
@@ -1045,7 +1108,10 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
   const onKeyDown = (e) => {
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+    if (e.key === 'Escape' && shell.classList.contains('fb-expanded-overlay')) {
+      e.preventDefault();
+      setExpandedOverlay(false);
+    } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
       e.preventDefault();
       stopAutoPlay();
       flipNextPage();
@@ -1088,6 +1154,7 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
   };
 
   document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onWindowResize);
 
@@ -1096,8 +1163,10 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
     stopAutoPlay();
     stopSpeech();
     clearTimeout(state.resizeTimer);
+    document.body.classList.remove('fb-overlay-open');
     if (state.thumbObserver) state.thumbObserver.disconnect();
     document.removeEventListener('fullscreenchange', onFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
     document.removeEventListener('click', onDocClickCloseAp);
     document.removeEventListener('visibilitychange', onVisChangeAp);
     window.removeEventListener('keydown', onKeyDown);

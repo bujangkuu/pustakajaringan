@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { getLang } from './i18n.js';
 
 const PAUSED_STORAGE_KEY = 'pj_music_user_paused';
+const MUTED_STORAGE_KEY = 'pj_music_user_muted';
 const UNLOCK_EVENTS = ['click', 'pointerdown', 'touchend', 'keydown'];
 
 let audioEl = null;
@@ -41,6 +42,21 @@ function setUserPausedPref(val) {
   try {
     if (val) sessionStorage.setItem(PAUSED_STORAGE_KEY, '1');
     else sessionStorage.removeItem(PAUSED_STORAGE_KEY);
+  } catch {}
+}
+
+function getUserMutedPref() {
+  try {
+    return sessionStorage.getItem(MUTED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setUserMutedPref(val) {
+  try {
+    if (val) sessionStorage.setItem(MUTED_STORAGE_KEY, '1');
+    else sessionStorage.removeItem(MUTED_STORAGE_KEY);
   } catch {}
 }
 
@@ -157,6 +173,7 @@ function ensureAudio() {
     audioEl.loop = false;
     audioEl.preload = 'metadata';
     audioEl.volume = 0.45;
+    audioEl.muted = getUserMutedPref();
     audioEl.playsInline = true;
     audioEl.addEventListener('play', renderWidget);
     audioEl.addEventListener('pause', renderWidget);
@@ -190,6 +207,16 @@ function bindHostClick(host) {
   host.addEventListener('click', (e) => {
     e.stopPropagation();
     if (!musicEnabled || !activeTrack || !activeTrack.file_path) return;
+
+    const muteBtn = e.target?.closest?.('#pj-music-mute-btn');
+    if (muteBtn) {
+      const audio = ensureAudio();
+      const nextMuted = !audio.muted;
+      audio.muted = nextMuted;
+      setUserMutedPref(nextMuted);
+      renderWidget();
+      return;
+    }
 
     const nextBtn = e.target?.closest?.('#pj-music-next-btn');
     if (nextBtn) {
@@ -264,12 +291,24 @@ function renderWidget() {
         : 'Lagu berikutnya';
 
   const showNextBtn = tracks.length > 1;
+  const isMuted = Boolean(audio.muted);
+  const muteLabel = isMuted
+    ? isEn
+      ? 'Unmute music'
+      : 'Bunyikan musik'
+    : isEn
+      ? 'Mute music'
+      : 'Bisukan musik';
+  const muteIcon = isMuted
+    ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`
+    : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`;
   const nextIcon =
     musicPlayMode === 'shuffle'
       ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>`
       : `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><rect x="17" y="4" width="2.5" height="16" rx="0.5"/></svg>`;
 
   host.innerHTML = `
+    <img src="/assets/favicon.png" alt="" class="pj-music-avatar" width="24" height="24" aria-hidden="true">
     <button
       type="button"
       class="pj-music-btn ${isPlaying ? 'is-playing' : ''}"
@@ -285,7 +324,7 @@ function renderWidget() {
     </button>
     <div class="pj-music-meta">
       <div class="pj-music-label-row">
-        <span class="pj-music-eq ${isPlaying ? 'active' : ''}" aria-hidden="true">
+        <span class="pj-music-eq ${isPlaying && !isMuted ? 'active' : ''}" aria-hidden="true">
           <span></span><span></span><span></span>
         </span>
         <span class="pj-music-tag">${tagLabel}</span>
@@ -294,6 +333,7 @@ function renderWidget() {
         ${esc(activeTrack.title)}
       </div>
     </div>
+    <button type="button" class="pj-music-mute-btn ${isMuted ? 'is-muted' : ''}" id="pj-music-mute-btn" aria-label="${muteLabel}" title="${muteLabel}">${muteIcon}</button>
     ${
       showNextBtn
         ? `<button type="button" class="pj-music-next-btn" id="pj-music-next-btn" aria-label="${nextLabel}" title="${nextLabel}">${nextIcon}</button>`
