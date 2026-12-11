@@ -1,0 +1,88 @@
+name: Deploy Pustaka Jaringan to Hostinger VPS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-hostinger-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate required VPS secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "Error: Pastikan secrets VPS_HOST, VPS_USER, dan VPS_SSH_KEY sudah diisi di GitHub Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Setup SSH key
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$VPS_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Pull latest code & rebuild Docker on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          GH_TOKEN: ${{ github.token }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          {
+            printf 'GH_TOKEN=%q\n' "$GH_TOKEN"
+            printf 'REPO_SLUG=%q\n' "$REPO_SLUG"
+            cat <<'REMOTE_EOF'
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+
+          mkdir -p /var/lib/pustaka-jaringan/data /var/lib/pustaka-jaringan/uploads
+
+          if [ ! -d /opt/pustakajaringan/.git ]; then
+            rm -rf /opt/pustakajaringan
+            git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${REPO_SLUG}.git" /opt/pustakajaringan
+            git -C /opt/pustakajaringan remote set-url origin "https://github.com/${REPO_SLUG}.git"
+          else
+            cd /opt/pustakajaringan
+            git fetch --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${REPO_SLUG}.git" main
+            git reset --hard FETCH_HEAD
+          fi
+
+          cd /opt/pustakajaringan
+          docker compose up -d --build
+
+          echo "Waiting for container health..."
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3100/api/branding >/dev/null 2>&1; then
+              echo "Deploy sukses! Aplikasi merespons 200 OK pada port 3100."
+              break
+            fi
+            sleep 2
+            if [ "$i" -eq 20 ]; then
+              docker compose logs --tail=40
+              exit 1
+            fi
+          done
+
+          docker image prune -f >/dev/null 2>&1 || true
+          REMOTE_EOF
+          } | ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes "${VPS_USER}@${VPS_HOST}" 'bash -s'
