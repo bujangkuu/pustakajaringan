@@ -2601,6 +2601,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
   // TAB 6: KELOLA ADMIN CHILD & PENGATURAN (EXCLUSIVE MASTER ONLY)
   // =========================================================================
   function renderAccountsTab(host, maxMb, currentAdmin) {
+    const globalMaxMb = state.dashboard.settings.global_max_upload_mb || maxMb;
     host.innerHTML = `
       <div class="admin-accounts-grid">
         <div class="panel-card">
@@ -2643,7 +2644,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
           <form id="settings-form">
             <div class="form-group">
               <label for="max-upload-input">${L('Batas Maksimal Berkas (MB)', 'Maximum File Size (MB)')}</label>
-              <input id="max-upload-input" name="max_upload_mb" type="number" min="1" max="250" class="text-input" value="${maxMb}">
+              <input id="max-upload-input" name="max_upload_mb" type="number" min="1" max="250" class="text-input" value="${globalMaxMb}">
             </div>
             <button type="submit" class="btn btn-sm">${L('Simpan Batas Upload', 'Save Upload Limit')}</button>
           </form>
@@ -2694,6 +2695,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
                   <div class="account-item-badges">
                     <span class="status-badge ${a.role === 'master' ? 'status-publik' : 'status-draft'}">${esc(a.role.toUpperCase())}</span>
                     <span class="status-badge ${a.is_active ? 'status-publik' : 'status-tersembunyi'}">${a.is_active ? L('Aktif', 'Active') : L('Nonaktif', 'Inactive')}</span>
+                    ${a.max_upload_mb ? `<span class="status-badge status-draft">PDF ${Number(a.max_upload_mb)} MB</span>` : ''}
                     ${a.totp_enabled ? `<span class="status-badge status-publik">2FA ${L('AKTIF', 'ON')}</span>` : ''}
                   </div>
                 </div>
@@ -2757,6 +2759,11 @@ export async function mountAdmin(container, { navigate, showToast }) {
                 <div class="form-group">
                   <label>Password Baru (Opsional — kosongkan jika tidak diubah)</label>
                   <input name="newPassword" type="password" minlength="8" maxlength="72" class="text-input" placeholder="Minimal 8 karakter">
+                </div>
+                <div class="form-group">
+                  <label>${L('Batas Ukuran Upload PDF (MB — opsional)', 'PDF Upload Size Limit (MB — optional)')}</label>
+                  <input name="max_upload_mb" type="number" min="1" max="250" class="text-input" value="${acc.max_upload_mb ? Number(acc.max_upload_mb) : ''}" placeholder="${L(`Ikuti global (${globalMaxMb} MB)`, `Follow global (${globalMaxMb} MB)`)}">
+                  <small style="color:var(--text-muted);font-size:0.74rem;">${L(`Kosongkan untuk mengikuti batas global (${globalMaxMb} MB). Maks. 250 MB.`, `Leave blank to follow global limit (${globalMaxMb} MB). Max 250 MB.`)}</small>
                 </div>
                 <div class="form-group">
                   <label>Logo / Foto Profil Akun (Opsional)</label>

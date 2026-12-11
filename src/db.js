@@ -272,6 +272,9 @@ export function initSchema() {
   if (!hasColumn('admins', 'featured_order_json')) {
     db.exec(`ALTER TABLE admins ADD COLUMN featured_order_json TEXT DEFAULT '[]'`);
   }
+  if (!hasColumn('admins', 'max_upload_mb')) {
+    db.exec(`ALTER TABLE admins ADD COLUMN max_upload_mb INTEGER DEFAULT NULL`);
+  }
   if (!hasColumn('books', 'uploaded_by')) {
     db.exec(`ALTER TABLE books ADD COLUMN uploaded_by TEXT DEFAULT ''`);
   }

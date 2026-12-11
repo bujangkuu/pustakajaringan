@@ -150,8 +150,16 @@ const storage = multer.diskStorage({
   },
 });
 
-function createUploadMiddleware() {
-  const maxMb = Math.max(25, Math.min(250, Number(getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB)))));
+function getEffectiveMaxUploadMb(adminId) {
+  const globalMax = Math.max(1, Math.min(250, Number(getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB))) || 50));
+  if (!adminId) return globalMax;
+  const row = db.prepare('SELECT max_upload_mb FROM admins WHERE id = ?').get(adminId);
+  const custom = Number(row?.max_upload_mb);
+  return Number.isInteger(custom) && custom >= 1 && custom <= 250 ? custom : globalMax;
+}
+
+function createUploadMiddleware(maxMbLimit = 50) {
+  const maxMb = Math.max(25, Math.min(250, Number(maxMbLimit) || 50));
   return multer({
     storage,
     limits: { fileSize: maxMb * 1024 * 1024 },
@@ -211,20 +219,20 @@ function cleanupReqFiles(files) {
 
 function handleUpload(req, res, next) {
   uploadLimiter(req, res, () => {
-    const upload = createUploadMiddleware();
+    const effectiveMaxMb = getEffectiveMaxUploadMb(req.admin?.id);
+    const upload = createUploadMiddleware(effectiveMaxMb);
     upload(req, res, (err) => {
       if (err) {
         cleanupReqFiles(req.files);
         if (err.code === 'LIMIT_FILE_SIZE') {
-          const maxMb = getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB));
-          return res.status(400).json({ error: `Ukuran berkas melebihi batas maksimal ${maxMb} MB.` });
+          return res.status(400).json({ error: `Ukuran berkas melebihi batas maksimal ${effectiveMaxMb} MB.` });
         }
         return res.status(400).json({ error: err.message || 'Gagal mengunggah berkas.' });
       }
 
       // Magic Bytes signature & strict size validation
       if (req.files) {
-        const settingMaxBytes = Math.max(1, Number(getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB)))) * 1024 * 1024;
+        const settingMaxBytes = Math.max(1, effectiveMaxMb) * 1024 * 1024;
         for (const [field, list] of Object.entries(req.files)) {
           const kind =
             field === 'bookFile'
@@ -237,8 +245,7 @@ function handleUpload(req, res, next) {
           for (const f of list || []) {
             if (field === 'bookFile' && f.size > settingMaxBytes) {
               cleanupReqFiles(req.files);
-              const maxMb = getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB));
-              return res.status(400).json({ error: `Ukuran berkas melebihi batas maksimal ${maxMb} MB.` });
+              return res.status(400).json({ error: `Ukuran berkas melebihi batas maksimal ${effectiveMaxMb} MB.` });
             }
             const check = validateFileMagicBytes(f.path, kind);
             if (!check.ok) {
@@ -626,7 +633,8 @@ router.get('/dashboard', requireAdmin, (req, res) => {
     topBooks,
     topFilms,
     settings: {
-      max_upload_mb: Number(getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB))),
+      max_upload_mb: getEffectiveMaxUploadMb(req.admin.id),
+      global_max_upload_mb: Number(getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB))),
       auth_enabled: isAuthEnabled(),
       music_enabled: getSetting('music_enabled', '1') !== '0',
     },
@@ -1949,7 +1957,7 @@ router.put('/collective-control', requireAdmin, (req, res) => {
 
 router.get('/accounts', requireAdmin, requireMaster, (_req, res) => {
   const accounts = db.prepare(`
-    SELECT a.id, a.email, a.name, a.role, a.is_active, a.avatar_path, a.bio, a.instagram_url, a.threads_url, a.totp_enabled, a.created_at,
+    SELECT a.id, a.email, a.name, a.role, a.is_active, a.avatar_path, a.bio, a.instagram_url, a.threads_url, a.max_upload_mb, a.totp_enabled, a.created_at,
       (SELECT COUNT(*) FROM books b WHERE b.created_by = a.id) AS books_uploaded,
       (SELECT COUNT(*) FROM films f WHERE f.created_by = a.id) AS films_uploaded
     FROM admins a
@@ -2036,12 +2044,27 @@ router.put('/accounts/:id', requireAdmin, requireMaster, handleUpload, (req, res
 
   const remove2fa = req.body?.remove_2fa === '1';
 
+  let maxUploadMb = existing.max_upload_mb ?? null;
+  if (req.body?.max_upload_mb !== undefined) {
+    const rawMax = String(req.body.max_upload_mb).trim();
+    if (rawMax === '') {
+      maxUploadMb = null;
+    } else {
+      const n = Number(rawMax);
+      if (!Number.isInteger(n) || n < 1 || n > 250) {
+        if (avatarFile) fs.unlinkSync(avatarFile.path);
+        return res.status(400).json({ error: 'Batas ukuran upload PDF harus bilangan bulat antara 1 hingga 250 MB.' });
+      }
+      maxUploadMb = n;
+    }
+  }
+
   if (newPassword) {
-    db.prepare('UPDATE admins SET name = ?, email = ?, role = ?, avatar_path = ?, bio = ?, instagram_url = ?, threads_url = ?, password_hash = ? WHERE id = ?')
-      .run(name, email, role, avatarPath, bio, instagramUrl, threadsUrl, hashPassword(newPassword), id);
+    db.prepare('UPDATE admins SET name = ?, email = ?, role = ?, avatar_path = ?, bio = ?, instagram_url = ?, threads_url = ?, max_upload_mb = ?, password_hash = ? WHERE id = ?')
+      .run(name, email, role, avatarPath, bio, instagramUrl, threadsUrl, maxUploadMb, hashPassword(newPassword), id);
   } else {
-    db.prepare('UPDATE admins SET name = ?, email = ?, role = ?, avatar_path = ?, bio = ?, instagram_url = ?, threads_url = ? WHERE id = ?')
-      .run(name, email, role, avatarPath, bio, instagramUrl, threadsUrl, id);
+    db.prepare('UPDATE admins SET name = ?, email = ?, role = ?, avatar_path = ?, bio = ?, instagram_url = ?, threads_url = ?, max_upload_mb = ? WHERE id = ?')
+      .run(name, email, role, avatarPath, bio, instagramUrl, threadsUrl, maxUploadMb, id);
   }
 
   if (remove2fa) {
@@ -2063,7 +2086,7 @@ router.put('/accounts/:id', requireAdmin, requireMaster, handleUpload, (req, res
     `Edit akun (${role}${newPassword ? ', ganti password' : ''}${remove2fa ? ', nonaktifkan 2FA' : ''})`
   );
   const updated = db
-    .prepare('SELECT id, email, name, role, is_active, avatar_path, bio, instagram_url, threads_url, totp_enabled, created_at FROM admins WHERE id = ?')
+    .prepare('SELECT id, email, name, role, is_active, avatar_path, bio, instagram_url, threads_url, max_upload_mb, totp_enabled, created_at FROM admins WHERE id = ?')
     .get(id);
   res.json({ ok: true, account: updated, message: `Data akun ${name} berhasil diperbarui.` });
 });
