@@ -6,6 +6,7 @@ import { getLang } from './i18n.js';
 
 const PAUSED_STORAGE_KEY = 'pj_music_user_paused';
 const MUTED_STORAGE_KEY = 'pj_music_user_muted';
+const MINIMIZED_STORAGE_KEY = 'pj_music_user_minimized';
 const UNLOCK_EVENTS = ['click', 'pointerdown', 'touchend', 'keydown'];
 
 let audioEl = null;
@@ -57,6 +58,21 @@ function setUserMutedPref(val) {
   try {
     if (val) sessionStorage.setItem(MUTED_STORAGE_KEY, '1');
     else sessionStorage.removeItem(MUTED_STORAGE_KEY);
+  } catch {}
+}
+
+function getUserMinimizedPref() {
+  try {
+    return sessionStorage.getItem(MINIMIZED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setUserMinimizedPref(val) {
+  try {
+    if (val) sessionStorage.setItem(MINIMIZED_STORAGE_KEY, '1');
+    else sessionStorage.removeItem(MINIMIZED_STORAGE_KEY);
   } catch {}
 }
 
@@ -208,6 +224,13 @@ function bindHostClick(host) {
     e.stopPropagation();
     if (!musicEnabled || !activeTrack || !activeTrack.file_path) return;
 
+    const minBtn = e.target?.closest?.('#pj-music-min-btn');
+    if (minBtn) {
+      setUserMinimizedPref(!getUserMinimizedPref());
+      renderWidget();
+      return;
+    }
+
     const muteBtn = e.target?.closest?.('#pj-music-mute-btn');
     if (muteBtn) {
       const audio = ensureAudio();
@@ -257,8 +280,10 @@ function renderWidget() {
   const isEn = getLang() === 'en';
   const audio = ensureAudio();
   const isPlaying = !audio.paused && !audio.ended;
+  const isMinimized = getUserMinimizedPref();
   const wasHidden = host.classList.contains('hidden');
   host.classList.remove('hidden');
+  host.classList.toggle('is-minimized', isMinimized);
 
   let tagLabel;
   if (isPlaying) {
@@ -307,6 +332,17 @@ function renderWidget() {
       ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>`
       : `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><rect x="17" y="4" width="2.5" height="16" rx="0.5"/></svg>`;
 
+  const minLabel = isMinimized
+    ? isEn
+      ? 'Expand music player'
+      : 'Perluas pemutar musik'
+    : isEn
+      ? 'Minimize music player'
+      : 'Ciutkan pemutar musik';
+  const minIcon = isMinimized
+    ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>`
+    : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`;
+
   host.innerHTML = `
     <img src="/assets/favicon.png" alt="" class="pj-music-avatar" width="24" height="24" aria-hidden="true">
     <button
@@ -339,6 +375,7 @@ function renderWidget() {
         ? `<button type="button" class="pj-music-next-btn" id="pj-music-next-btn" aria-label="${nextLabel}" title="${nextLabel}">${nextIcon}</button>`
         : ''
     }
+    <button type="button" class="pj-music-min-btn" id="pj-music-min-btn" aria-label="${minLabel}" title="${minLabel}">${minIcon}</button>
   `;
 
   if (wasHidden && window.gsap) {
