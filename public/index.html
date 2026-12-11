@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <link rel="manifest" href="/manifest.json">
-  <link rel="icon" type="image/jpeg" href="/assets/logo-pustaka-jaringan-dark.jpg">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
   <!--SEO_META-->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -150,7 +150,7 @@
     </div>
   </header>
 
-  <main id="main-content" class="main-content" tabindex="-1"></main>
+  <main id="main-content" class="main-content" tabindex="-1"><!--SSR_CONTENT--></main>
 
   <footer class="site-footer" id="site-footer">
     <!-- Linocut Top Decorative Ribbon -->
@@ -241,8 +241,17 @@
         <div class="footer-col-manifesto">
           <div class="footer-manifesto-flex">
             <span class="footer-emblem" aria-hidden="true">
-              <img class="brand-img-light" src="/assets/logo-pustaka-jaringan.jpg" alt="Logo Pustaka Jaringan">
-              <img class="brand-img-dark" src="/assets/logo-pustaka-jaringan-dark.jpg" alt="Logo Pustaka Jaringan">
+              <video
+                class="pj-footer-chibi"
+                src="/chibi-pustaka.mp4"
+                autoplay
+                loop
+                muted
+                playsinline
+                preload="metadata"
+                disablepictureinpicture
+                aria-hidden="true"
+              ></video>
             </span>
             <div class="footer-manifesto-body">
               <div class="footer-brand">PUSTAKA JARINGAN</div>
@@ -265,6 +274,12 @@
             <li><a href="/koleksi" data-link data-i18n="navCollections">Koleksi</a></li>
             <li><a href="/pustaka" data-link data-i18n="navLibrary">Pustaka Saya</a></li>
           </ul>
+          <div class="footer-donate-row">
+            <a href="/donate" data-link class="btn btn-primary btn-sm footer-donate-btn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+              <span data-i18n="footerDonate">Donasi / Dukung Kami</span>
+            </a>
+          </div>
           <div class="footer-links footer-custom-links" id="footer-custom-links"></div>
         </div>
 
@@ -340,6 +355,9 @@
       <span data-i18n="navLibrary">Pustaka Saya</span>
     </a>
   </nav>
+
+  <!-- Global Floating Background Music Popup (Bottom-Left) -->
+  <aside id="pj-music-widget" class="pj-music-widget hidden" aria-label="Kontrol Musik Latar"></aside>
 
   <!-- Global Back-to-Top Floating Button (Public + Admin CMS) -->
   <button

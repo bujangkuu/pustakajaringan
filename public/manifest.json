@@ -9,9 +9,9 @@
   "lang": "id",
   "icons": [
     {
-      "src": "/assets/logo-pustaka-jaringan-dark.jpg",
+      "src": "/assets/favicon-512.png",
       "sizes": "512x512",
-      "type": "image/jpeg"
+      "type": "image/png"
     }
   ]
 }

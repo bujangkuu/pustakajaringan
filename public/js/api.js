@@ -55,6 +55,18 @@ export const api = {
   watchFilm: (slug) => request(`/api/films/${encodeURIComponent(slug)}/watch`, { method: 'POST' }),
   shareFilm: (slug) => request(`/api/films/${encodeURIComponent(slug)}/share`, { method: 'POST' }),
 
+  // Public Sketsa Mewarnai, Donate & Background Music
+  getSketches: (params = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+    }
+    return request(`/api/sketches?${qs.toString()}`);
+  },
+  viewSketch: (slugOrId) => request(`/api/sketches/${encodeURIComponent(slugOrId)}/view`, { method: 'POST' }),
+  getDonations: () => request('/api/donations'),
+  getCurrentMusic: () => request('/api/music/current'),
+
   // Admin Auth & Self Security
   adminMe: () => request('/api/admin/me'),
   adminLogin: (email, password) =>
@@ -134,5 +146,55 @@ export const api = {
     request(`/api/admin/accounts/${id}/status`, { method: 'PATCH', body: JSON.stringify({ is_active }) }),
   adminResetAccountPassword: (id, newPassword) =>
     request(`/api/admin/accounts/${id}/reset-password`, { method: 'POST', body: JSON.stringify({ newPassword }) }),
+  adminResetAccount2FA: (id) => request(`/api/admin/accounts/${id}/reset-2fa`, { method: 'POST' }),
   adminDeleteAccount: (id) => request(`/api/admin/accounts/${id}`, { method: 'DELETE' }),
+
+  // Sketsa Mewarnai Admin
+  adminSketches: (params = {}) => {
+    const qs = new URLSearchParams(params);
+    return request(`/api/admin/sketches?${qs.toString()}`);
+  },
+  adminCreateSketch: (formData) => request('/api/admin/sketches', { method: 'POST', body: formData }),
+  adminUpdateSketch: (id, formData) => request(`/api/admin/sketches/${id}`, { method: 'PUT', body: formData }),
+  adminUpdateSketchStatus: (id, status) =>
+    request(`/api/admin/sketches/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  adminDeleteSketch: (id) => request(`/api/admin/sketches/${id}`, { method: 'DELETE' }),
+
+  // Collective Display Control (Master & Child)
+  adminGetCollectiveControl: () => request('/api/admin/collective-control'),
+  adminSaveCollectiveControl: (featured_order) =>
+    request('/api/admin/collective-control', { method: 'PUT', body: JSON.stringify({ featured_order }) }),
+
+  // Master Auth Toggle
+  adminSetAuthEnabled: (auth_enabled) =>
+    request('/api/admin/settings/auth', { method: 'PUT', body: JSON.stringify({ auth_enabled }) }),
+
+  // Master Donate & QRIS Management
+  adminGetDonations: () => request('/api/admin/donations'),
+  adminSaveDonateSettings: (formData) => request('/api/admin/donate-settings', { method: 'PUT', body: formData }),
+  adminCreateDonation: (payload) =>
+    request('/api/admin/donations', { method: 'POST', body: JSON.stringify(payload) }),
+  adminUpdateDonation: (id, payload) =>
+    request(`/api/admin/donations/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  adminDeleteDonation: (id) => request(`/api/admin/donations/${id}`, { method: 'DELETE' }),
+
+  // Master Background Music Management
+  adminGetMusic: () => request('/api/admin/music'),
+  adminUploadMusic: (formData) => request('/api/admin/music', { method: 'POST', body: formData }),
+  adminToggleMusic: (enabled) =>
+    request('/api/admin/music/toggle', { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+  adminUpdateMusicSettings: (payload) =>
+    request('/api/admin/music/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
+  adminActivateMusic: (id) => request(`/api/admin/music/${id}/activate`, { method: 'PATCH' }),
+  adminDeleteMusic: (id) => request(`/api/admin/music/${id}`, { method: 'DELETE' }),
+
+  // Collective Activity Gallery (Master & Child, max 10 active)
+  adminGetGallery: (adminId = '') =>
+    request(`/api/admin/gallery${adminId ? `?admin_id=${encodeURIComponent(adminId)}` : ''}`),
+  adminUploadGalleryPhoto: (formData) => request('/api/admin/gallery', { method: 'POST', body: formData }),
+  adminUpdateGalleryPhoto: (id, payload) =>
+    request(`/api/admin/gallery/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  adminReorderGallery: (ids, admin_id) =>
+    request('/api/admin/gallery/reorder', { method: 'PUT', body: JSON.stringify({ ids, admin_id }) }),
+  adminDeleteGalleryPhoto: (id) => request(`/api/admin/gallery/${id}`, { method: 'DELETE' }),
 };

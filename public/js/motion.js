@@ -345,3 +345,39 @@ export function animatePageCards(root) {
 
   activeContexts.push(ctx);
 }
+
+export function initFooterMascot() {
+  const video = document.querySelector('.pj-footer-chibi');
+  if (!video || video.dataset.bound) return;
+  video.dataset.bound = '1';
+
+  if (prefersReducedMotion()) {
+    video.pause();
+    return;
+  }
+
+  let isVisible = false;
+  const syncPlayback = () => {
+    if (document.hidden || !isVisible) {
+      video.pause();
+    } else {
+      video.play().catch(() => {});
+    }
+  };
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        isVisible = Boolean(entries[0]?.isIntersecting);
+        syncPlayback();
+      },
+      { threshold: 0.05 }
+    );
+    observer.observe(video);
+  } else {
+    isVisible = true;
+    syncPlayback();
+  }
+
+  document.addEventListener('visibilitychange', syncPlayback);
+}

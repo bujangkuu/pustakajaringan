@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import { z } from 'zod';
 import { CONFIG } from './config.js';
 
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB max for covers/posters/avatars/logos
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB max for covers/posters/avatars/logos/qris
+export const MAX_SKETCH_BYTES = 5 * 1024 * 1024; // 5 MB max for auto-compressed JPG coloring sketches
+export const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // 25 MB max for background audio tracks
 export const MAX_BOOK_BYTES_DEFAULT = 50 * 1024 * 1024; // 50 MB max for PDF/EPUB
 
 /**
@@ -71,6 +73,12 @@ export function validateFileMagicBytes(filePath, kind) {
     if (kind === 'image' && stat.size > MAX_IMAGE_BYTES) {
       return { ok: false, error: 'Ukuran gambar/poster maksimal 5 MB.' };
     }
+    if (kind === 'jpg' && stat.size > MAX_SKETCH_BYTES) {
+      return { ok: false, error: 'Ukuran gambar sketsa JPG maksimal 5 MB.' };
+    }
+    if (kind === 'audio' && stat.size > MAX_AUDIO_BYTES) {
+      return { ok: false, error: 'Ukuran berkas audio maksimal 25 MB.' };
+    }
     const buf = Buffer.alloc(16);
     fd = fs.openSync(filePath, 'r');
     const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
@@ -88,6 +96,38 @@ export function validateFileMagicBytes(filePath, kind) {
         return { ok: true, detected: 'epub' };
       }
       return { ok: false, error: 'Signature berkas tidak valid. Hanya berkas PDF atau EPUB asli yang diizinkan.' };
+    }
+
+    if (kind === 'jpg') {
+      // Strict JPEG only for Sketsa Mewarnai: FF D8 FF
+      if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+        return { ok: true, detected: 'jpg' };
+      }
+      return { ok: false, error: 'Sketsa Mewarnai harus berformat gambar JPG/JPEG asli.' };
+    }
+
+    if (kind === 'audio') {
+      // MP3 with ID3 tag
+      if (buf.subarray(0, 3).toString('ascii') === 'ID3') {
+        return { ok: true, detected: 'mp3' };
+      }
+      // Raw MP3 MPEG frame sync
+      if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) {
+        return { ok: true, detected: 'mp3' };
+      }
+      // OGG Vorbis / Opus
+      if (buf.subarray(0, 4).toString('ascii') === 'OggS') {
+        return { ok: true, detected: 'ogg' };
+      }
+      // WAV: RIFF....WAVE
+      if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WAVE') {
+        return { ok: true, detected: 'wav' };
+      }
+      // M4A / AAC MP4 container: ....ftyp
+      if (buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+        return { ok: true, detected: 'm4a' };
+      }
+      return { ok: false, error: 'Signature audio tidak valid. Gunakan berkas MP3, OGG, WAV, atau M4A asli.' };
     }
 
     if (kind === 'image') {
@@ -166,9 +206,29 @@ export const filmInputSchema = z.object({
 export const categoryInputSchema = z.object({
   name: z.string().trim().min(1, 'Nama kategori wajib diisi.').max(50, 'Nama kategori maksimal 50 karakter.'),
   name_en: z.string().max(50).optional(),
-  type: z.enum(['book', 'film']).optional(),
+  type: z.enum(['book', 'film', 'sketch']).optional(),
   description: z.string().max(400).optional(),
   description_en: z.string().max(400).optional(),
+});
+
+export const sketchInputSchema = z.object({
+  title: z.string().trim().min(1, 'Judul sketsa wajib diisi.').max(140, 'Judul sketsa maksimal 140 karakter.'),
+  artist: z.string().max(100).optional(),
+  description: z.string().max(2000).optional(),
+  status: z.enum(['draft', 'publik', 'tersembunyi']).optional(),
+});
+
+export const donationInputSchema = z.object({
+  donor_name: z.string().trim().min(1, 'Nama donatur wajib diisi.').max(120),
+  amount: z.coerce.number().int().min(100, 'Nominal donasi minimal Rp 100.').max(1000000000),
+  donation_date: z.string().trim().max(30).optional(),
+  note: z.string().max(300).optional(),
+});
+
+export const collectivePhotoSchema = z.object({
+  caption: z.string().max(180, 'Caption maksimal 180 karakter.').optional(),
+  event_date: z.string().trim().max(40, 'Tanggal maksimal 40 karakter.').optional(),
+  is_archived: z.union([z.boolean(), z.string(), z.number()]).optional(),
 });
 
 export const accountInputSchema = z.object({
@@ -220,6 +280,9 @@ export function csrfOriginGuard(req, res, next) {
   }
   if (!origin && referer && !isAllowedOrigin(referer)) {
     return res.status(403).json({ error: 'Permintaan ditolak oleh proteksi CSRF (Referer tidak diizinkan).' });
+  }
+  if (CONFIG.NODE_ENV === 'production' && !origin && !referer && req.cookies?.[CONFIG.COOKIE_NAME]) {
+    return res.status(403).json({ error: 'Permintaan ditolak oleh proteksi CSRF (header Origin/Referer wajib ada).' });
   }
   return next();
 }

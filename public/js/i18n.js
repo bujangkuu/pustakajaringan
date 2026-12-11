@@ -35,6 +35,7 @@ const DICT = {
     footerLicense: 'CC BY-NC-SA 4.0 — Lisensi Publik Non-Komersial',
     footerLightMode: 'Mode Terang',
     footerDarkMode: 'Mode Gelap',
+    footerDonate: 'Donasi / Dukung Kami',
     footerBottomLine:
       '© Pustaka Jaringan — Dari Jalanan untuk Pengetahuan Publik. Bebas digandakan dan disebarluaskan untuk kepentingan non-komersial.',
     heroEyebrow: 'PUSTAKA JARINGAN • ARSIP DIGITAL TERBUKA',
@@ -148,6 +149,7 @@ const DICT = {
     footerLicense: 'CC BY-NC-SA 4.0 — Non-Commercial Public License',
     footerLightMode: 'Light Mode',
     footerDarkMode: 'Dark Mode',
+    footerDonate: 'Donate / Support Us',
     footerBottomLine:
       '© Pustaka Jaringan — From the Streets for Public Knowledge. Free to copy and share for non-commercial purposes.',
     heroEyebrow: 'PUSTAKA JARINGAN • OPEN DIGITAL ARCHIVE',

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { db, getSetting } from '../db.js';
-import { ROOT_DIR, CONFIG } from '../config.js';
+import { CONFIG, resolveUploadPath } from '../config.js';
 import { createAnonymousVisitorHash, getSession } from '../auth.js';
 import { copyrightReportSchema, formatZodError, sanitizePlainText } from '../security.js';
 
@@ -327,6 +327,7 @@ router.get('/collectives', (_req, res) => {
       COALESCE((SELECT a.role FROM admins a WHERE a.name = n.name LIMIT 1), 'child') AS role,
       (SELECT COUNT(*) FROM books b WHERE b.status = 'publik' AND b.uploaded_by = n.name) AS book_count,
       (SELECT COUNT(*) FROM films f WHERE f.status = 'publik' AND f.uploaded_by = n.name) AS film_count,
+      (SELECT COUNT(*) FROM sketches s WHERE s.status = 'publik' AND s.uploaded_by = n.name) AS sketch_count,
       (SELECT COALESCE(SUM(views), 0) FROM books b WHERE b.status = 'publik' AND b.uploaded_by = n.name) +
       (SELECT COALESCE(SUM(views), 0) FROM films f WHERE f.status = 'publik' AND f.uploaded_by = n.name) AS total_views
     FROM all_names n
@@ -334,29 +335,29 @@ router.get('/collectives', (_req, res) => {
     ORDER BY
       CASE WHEN role = 'master' THEN 0 ELSE 1 END ASC,
       total_views DESC,
-      (book_count + film_count) DESC,
+      (book_count + film_count + sketch_count) DESC,
       LOWER(n.name) ASC
   `).all();
 
   const collectives = rows.map((r) => ({
     ...r,
-    total_items: Number(r.book_count || 0) + Number(r.film_count || 0),
+    total_items: Number(r.book_count || 0) + Number(r.film_count || 0) + Number(r.sketch_count || 0),
   }));
 
   res.json({ collectives });
 });
 
-// GET /api/collectives/:name (All public Books & Films published by a specific collective)
+// GET /api/collectives/:name (All public Books, Films & Sketches published by a specific collective)
 router.get('/collectives/:name', (req, res) => {
   const name = decodeURIComponent(String(req.params.name || '')).trim();
   if (!name) return res.status(400).json({ error: 'Nama kolektif tidak valid.' });
 
   const adminInfo = db
-    .prepare('SELECT name, avatar_path, bio, instagram_url, threads_url, role FROM admins WHERE LOWER(name) = LOWER(?) LIMIT 1')
+    .prepare('SELECT id, name, avatar_path, bio, instagram_url, threads_url, role, featured_order_json FROM admins WHERE LOWER(name) = LOWER(?) LIMIT 1')
     .get(name);
   const canonicalName = adminInfo?.name || name;
 
-  const books = db.prepare(`
+  const rawBooks = db.prepare(`
     SELECT
       b.id, b.slug, b.title, b.author, b.year, b.language, b.description,
       b.cover_path, b.file_type, b.page_count, b.views, b.readers, b.uploaded_by, b.created_at,
@@ -367,7 +368,7 @@ router.get('/collectives/:name', (req, res) => {
     ORDER BY b.created_at DESC, b.id DESC
   `).all(canonicalName);
 
-  const films = db.prepare(`
+  const rawFilms = db.prepare(`
     SELECT
       f.id, f.slug, f.title, f.director, f.year, f.duration_minutes, f.country,
       f.poster_path, f.youtube_id, f.views, f.uploaded_by, f.created_at,
@@ -378,13 +379,68 @@ router.get('/collectives/:name', (req, res) => {
     ORDER BY f.created_at DESC, f.id DESC
   `).all(canonicalName);
 
-  if (!adminInfo && books.length === 0 && films.length === 0) {
+  const rawSketches = db.prepare(`
+    SELECT
+      s.id, s.slug, s.title, s.artist, s.image_path, s.description, s.views, s.downloads, s.uploaded_by, s.created_at,
+      c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+    FROM sketches s
+    LEFT JOIN categories c ON c.id = s.category_id
+    WHERE s.status = 'publik' AND LOWER(s.uploaded_by) = LOWER(?)
+    ORDER BY s.created_at DESC, s.id DESC
+  `).all(canonicalName);
+
+  if (!adminInfo && rawBooks.length === 0 && rawFilms.length === 0 && rawSketches.length === 0) {
     return res.status(404).json({ error: 'Kolektif tidak ditemukan.' });
   }
 
+  const featuredList = safeJson(adminInfo?.featured_order_json || '[]', []);
+  const rankMap = new Map();
+  if (Array.isArray(featuredList)) {
+    featuredList.forEach((entry, idx) => {
+      if (entry && ['book', 'film', 'sketch'].includes(entry.type) && Number(entry.id) > 0) {
+        rankMap.set(`${entry.type}:${Number(entry.id)}`, idx);
+      }
+    });
+  }
+
+  const sortByCollectiveOrder = (items, type) => {
+    const tagged = items.map((item) => {
+      const rank = rankMap.get(`${type}:${item.id}`);
+      return {
+        ...item,
+        item_type: type,
+        collective_rank: rank !== undefined ? rank : null,
+        is_collective_featured: rank !== undefined,
+      };
+    });
+    return tagged.sort((a, b) => {
+      if (a.collective_rank !== null && b.collective_rank !== null) return a.collective_rank - b.collective_rank;
+      if (a.collective_rank !== null) return -1;
+      if (b.collective_rank !== null) return 1;
+      return 0; // preserve SQL ORDER BY created_at DESC, id DESC
+    });
+  };
+
+  const books = sortByCollectiveOrder(rawBooks, 'book');
+  const films = sortByCollectiveOrder(rawFilms, 'film');
+  const sketches = sortByCollectiveOrder(rawSketches, 'sketch');
+
   const totalViews =
     books.reduce((sum, b) => sum + Number(b.views || 0), 0) +
-    films.reduce((sum, f) => sum + Number(f.views || 0), 0);
+    films.reduce((sum, f) => sum + Number(f.views || 0), 0) +
+    sketches.reduce((sum, s) => sum + Number(s.views || 0), 0);
+
+  const gallery = adminInfo?.id
+    ? db
+        .prepare(
+          `SELECT id, image_path, caption, event_date, sort_order, created_at
+           FROM collective_photos
+           WHERE admin_id = ? AND is_archived = 0
+           ORDER BY sort_order ASC, id DESC
+           LIMIT 10`
+        )
+        .all(adminInfo.id)
+    : [];
 
   res.json({
     collective: {
@@ -396,11 +452,15 @@ router.get('/collectives/:name', (req, res) => {
       role: adminInfo?.role || 'child',
       book_count: books.length,
       film_count: films.length,
-      total_items: books.length + films.length,
+      sketch_count: sketches.length,
+      gallery_count: gallery.length,
+      total_items: books.length + films.length + sketches.length,
       total_views: totalViews,
     },
     books,
     films,
+    sketches,
+    gallery,
   });
 });
 
@@ -457,16 +517,17 @@ router.get('/stats/summary', (_req, res) => {
   });
 });
 
-// GET /api/categories (?type=book|film)
+// GET /api/categories (?type=book|film|sketch)
 router.get('/categories', (req, res) => {
   const type = String(req.query.type || '').trim();
-  const whereType = ['book', 'film'].includes(type) ? `WHERE c.type = ?` : '';
-  const params = ['book', 'film'].includes(type) ? [type] : [];
+  const whereType = ['book', 'film', 'sketch'].includes(type) ? `WHERE c.type = ?` : '';
+  const params = ['book', 'film', 'sketch'].includes(type) ? [type] : [];
 
   const categories = db.prepare(`
     SELECT c.*,
       (SELECT COUNT(*) FROM books b WHERE b.category_id = c.id AND b.status = 'publik') AS book_count,
-      (SELECT COUNT(*) FROM films f WHERE f.category_id = c.id AND f.status = 'publik') AS film_count
+      (SELECT COUNT(*) FROM films f WHERE f.category_id = c.id AND f.status = 'publik') AS film_count,
+      (SELECT COUNT(*) FROM sketches s WHERE s.category_id = c.id AND s.status = 'publik') AS sketch_count
     FROM categories c
     ${whereType}
     ORDER BY c.type ASC, c.sort_order ASC, c.name ASC
@@ -729,9 +790,8 @@ router.get('/books/:slugOrId/download', (req, res) => {
   const book = findBook(req.params.slugOrId, isAdmin);
   if (!book) return res.status(404).json({ error: 'Buku tidak ditemukan.' });
 
-  const relativePath = String(book.file_path || '').replace(/^\/+/, '');
-  const fullPath = path.resolve(ROOT_DIR, relativePath);
-  if (!fullPath.startsWith(path.resolve(ROOT_DIR, 'uploads')) || !fs.existsSync(fullPath)) {
+  const fullPath = resolveUploadPath(book.file_path);
+  if (!fullPath || !fs.existsSync(fullPath)) {
     return res.status(404).json({ error: 'Berkas dokumen tidak ditemukan di penyimpanan.' });
   }
 
@@ -940,6 +1000,141 @@ router.post('/films/:slugOrId/share', (req, res) => {
   if (!film) return res.status(404).json({ error: 'Film tidak ditemukan.' });
   db.prepare('UPDATE films SET shares = shares + 1 WHERE id = ?').run(film.id);
   res.json({ shares: film.shares + 1 });
+});
+
+// ==========================================
+// SKETSA MEWARNAI (COLORING SKETCHES) PUBLIC API
+// ==========================================
+
+router.get('/sketches', (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const category = String(req.query.category || '').trim();
+  const contributor = String(req.query.contributor || '').trim();
+  const page = Math.max(1, Number(req.query.page || 1));
+  const limit = Math.min(48, Math.max(1, Number(req.query.limit || 12)));
+  const offset = (page - 1) * limit;
+
+  const conditions = [`s.status = 'publik'`];
+  const params = [];
+
+  if (category) {
+    if (/^\d+$/.test(category)) {
+      conditions.push('s.category_id = ?');
+      params.push(Number(category));
+    } else {
+      conditions.push('c.slug = ?');
+      params.push(category);
+    }
+  }
+  if (contributor) {
+    conditions.push('s.uploaded_by = ?');
+    params.push(contributor);
+  }
+  if (q) {
+    conditions.push('(s.title LIKE ? OR s.artist LIKE ? OR s.description LIKE ? OR s.uploaded_by LIKE ?)');
+    const like = `%${q}%`;
+    params.push(like, like, like, like);
+  }
+
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
+  const total = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM sketches s LEFT JOIN categories c ON c.id = s.category_id ${whereClause}`)
+    .get(...params).cnt;
+
+  const sketches = db
+    .prepare(`
+      SELECT s.id, s.slug, s.title, s.artist, s.category_id, s.image_path, s.description,
+             s.views, s.downloads, s.uploaded_by, s.created_at,
+             c.slug AS category_slug, c.name AS category_name, c.name_en AS category_name_en
+      FROM sketches s
+      LEFT JOIN categories c ON c.id = s.category_id
+      ${whereClause}
+      ORDER BY s.created_at DESC, s.id DESC
+      LIMIT ? OFFSET ?
+    `)
+    .all(...params, limit, offset);
+
+  res.json({
+    sketches,
+    pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+  });
+});
+
+router.post('/sketches/:slugOrId/view', (req, res) => {
+  const isNum = /^\d+$/.test(String(req.params.slugOrId));
+  const row = db
+    .prepare(`SELECT id, views FROM sketches WHERE status = 'publik' AND ${isNum ? 'id = ?' : 'slug = ?'}`)
+    .get(isNum ? Number(req.params.slugOrId) : String(req.params.slugOrId));
+  if (!row) return res.status(404).json({ error: 'Sketsa tidak ditemukan.' });
+  db.prepare('UPDATE sketches SET views = views + 1 WHERE id = ?').run(row.id);
+  res.json({ views: row.views + 1 });
+});
+
+router.get('/sketches/:slugOrId/download', (req, res) => {
+  const isNum = /^\d+$/.test(String(req.params.slugOrId));
+  const row = db
+    .prepare(`SELECT id, slug, title, image_path FROM sketches WHERE status = 'publik' AND ${isNum ? 'id = ?' : 'slug = ?'}`)
+    .get(isNum ? Number(req.params.slugOrId) : String(req.params.slugOrId));
+  if (!row) return res.status(404).json({ error: 'Sketsa tidak ditemukan.' });
+
+  const filePath = resolveUploadPath(row.image_path);
+  if (!filePath || !fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Berkas gambar tidak ditemukan di server.' });
+  }
+  db.prepare('UPDATE sketches SET downloads = downloads + 1 WHERE id = ?').run(row.id);
+  res.download(filePath, `${row.slug || 'sketsa-mewarnai'}.jpg`);
+});
+
+// ==========================================
+// PUBLIC DONATE / QRIS & TRANSPARENCY LEDGER
+// ==========================================
+
+router.get('/donations', (_req, res) => {
+  const donations = db
+    .prepare('SELECT id, donor_name, amount, donation_date, note, created_at FROM donations ORDER BY donation_date DESC, id DESC')
+    .all();
+  const totalAmount = donations.reduce((sum, d) => sum + Number(d.amount || 0), 0);
+
+  res.json({
+    title: getSetting('donate_title', 'Dukung Pustaka Jaringan'),
+    title_en: getSetting('donate_title_en', 'Support Pustaka Jaringan'),
+    description: getSetting(
+      'donate_desc',
+      'Donasi kolektif digunakan secara transparan untuk biaya server, digitalisasi arsip perpustakaan jalanan, dan pengadaan bahan bacaan terbuka.'
+    ),
+    description_en: getSetting(
+      'donate_desc_en',
+      'Collective donations transparently fund server infrastructure, street library digitization, and open-access reading materials.'
+    ),
+    qris_image: getSetting('donate_qris_image', ''),
+    qris_note: getSetting(
+      'donate_qris_note',
+      'Pindai kode QRIS di atas melalui aplikasi e-wallet atau mobile banking pilihan Anda.'
+    ),
+    qris_note_en: getSetting(
+      'donate_qris_note_en',
+      'Scan the QRIS code above using any Indonesian mobile banking or e-wallet app, or download the QRIS image.'
+    ),
+    total_amount: totalAmount,
+    donor_count: donations.length,
+    donations,
+  });
+});
+
+// ==========================================
+// PUBLIC BACKGROUND MUSIC CURRENT TRACK
+// ==========================================
+
+router.get('/music/current', (_req, res) => {
+  const enabled = getSetting('music_enabled', '1') !== '0';
+  const autoplay = getSetting('music_autoplay', '0') === '1';
+  const rawMode = getSetting('music_play_mode', 'shuffle');
+  const play_mode = ['shuffle', 'sequential', 'single'].includes(rawMode) ? rawMode : 'shuffle';
+  const tracks = db
+    .prepare('SELECT id, title, artist, file_path, is_active FROM music_tracks ORDER BY is_active DESC, id DESC')
+    .all();
+  const track = tracks.find((t) => t.is_active) || tracks[0] || null;
+  res.json({ enabled, autoplay, play_mode, track, tracks });
 });
 
 export default router;

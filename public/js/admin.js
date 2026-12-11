@@ -21,6 +21,162 @@ function formatBytes(bytes) {
   return `${(b / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+/**
+ * Compress a JPG coloring sketch on HTML5 Canvas without cropping or changing aspect ratio,
+ * keeping print-grade resolution (up to 2480px) and guaranteed <= 5 MB.
+ */
+async function compressSketchJpg(file, maxBytes = 5 * 1024 * 1024) {
+  const srcUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Gagal membaca berkas gambar JPG.'));
+      el.src = srcUrl;
+    });
+
+    const maxDim = 2480;
+    let w = img.naturalWidth || img.width || 1200;
+    let h = img.naturalHeight || img.height || 900;
+    const origW = w;
+    const origH = h;
+    if (Math.max(w, h) > maxDim) {
+      const ratio = maxDim / Math.max(w, h);
+      w = Math.max(1, Math.round(w * ratio));
+      h = Math.max(1, Math.round(h * ratio));
+    }
+
+    const encodeAt = (width, height, quality) =>
+      new Promise((resolve) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob((blob) => resolve(blob), 'image/jpeg', quality);
+      });
+
+    let bestBlob = null;
+    let bestW = w;
+    let bestH = h;
+
+    for (let pass = 0; pass < 4; pass++) {
+      for (const q of [0.86, 0.80, 0.74, 0.66, 0.58, 0.50]) {
+        const blob = await encodeAt(bestW, bestH, q);
+        if (!blob) continue;
+        bestBlob = blob;
+        if (blob.size <= maxBytes) break;
+      }
+      if (bestBlob && bestBlob.size <= maxBytes) break;
+      bestW = Math.max(400, Math.round(bestW * 0.85));
+      bestH = Math.max(400, Math.round(bestH * 0.85));
+    }
+
+    const baseName = String(file.name || 'sketsa.jpg').replace(/\.[^.]+$/, '') + '.jpg';
+    const resized = origW !== bestW || origH !== bestH;
+    const shouldKeepOriginal =
+      file.size <= maxBytes && !resized && bestBlob && bestBlob.size >= file.size;
+
+    const finalFile = shouldKeepOriginal
+      ? file
+      : new File([bestBlob || file], baseName, { type: 'image/jpeg', lastModified: Date.now() });
+
+    return {
+      file: finalFile,
+      width: shouldKeepOriginal ? origW : bestW,
+      height: shouldKeepOriginal ? origH : bestH,
+      originalSize: file.size,
+      compressedSize: finalFile.size,
+      wasCompressed: finalFile !== file,
+    };
+  } finally {
+    URL.revokeObjectURL(srcUrl);
+  }
+}
+
+/**
+ * Client-side auto-compress for Collective Activity Gallery photos (Canvas -> WebP with JPEG fallback).
+ */
+async function compressGalleryPhoto(file, maxEdge = 1600, maxBytes = 1.2 * 1024 * 1024) {
+  const srcUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Gagal membaca gambar foto kegiatan.'));
+      el.src = srcUrl;
+    });
+
+    let w = img.naturalWidth || img.width || 1200;
+    let h = img.naturalHeight || img.height || 900;
+    if (Math.max(w, h) > maxEdge) {
+      const ratio = maxEdge / Math.max(w, h);
+      w = Math.max(1, Math.round(w * ratio));
+      h = Math.max(1, Math.round(h * ratio));
+    }
+
+    const encode = (width, height, mime, quality) =>
+      new Promise((resolve) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FAF7F2';
+        ctx.fillRect(0, 0, width, height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob((blob) => resolve(blob), mime, quality);
+      });
+
+    let chosenMime = 'image/webp';
+    const probe = await encode(Math.min(w, 64), Math.min(h, 64), 'image/webp', 0.8);
+    if (!probe || probe.type !== 'image/webp') {
+      chosenMime = 'image/jpeg';
+    }
+
+    let bestBlob = null;
+    let bestW = w;
+    let bestH = h;
+    for (let pass = 0; pass < 3; pass++) {
+      for (const q of [0.84, 0.76, 0.68, 0.58]) {
+        const blob = await encode(bestW, bestH, chosenMime, q);
+        if (!blob) continue;
+        bestBlob = blob;
+        if (blob.size <= maxBytes) break;
+      }
+      if (bestBlob && bestBlob.size <= maxBytes) break;
+      bestW = Math.max(600, Math.round(bestW * 0.82));
+      bestH = Math.max(600, Math.round(bestH * 0.82));
+    }
+
+    const ext = chosenMime === 'image/webp' ? '.webp' : '.jpg';
+    const baseName = String(file.name || 'kegiatan').replace(/\.[^.]+$/, '') + ext;
+    const outFile = new File([bestBlob || file], baseName, {
+      type: bestBlob?.type || chosenMime,
+      lastModified: Date.now(),
+    });
+    const savedPct =
+      file.size > 0 ? Math.max(0, Math.round(((file.size - outFile.size) / file.size) * 100)) : 0;
+
+    return {
+      file: outFile,
+      width: bestW,
+      height: bestH,
+      originalSize: file.size,
+      compressedSize: outFile.size,
+      format: chosenMime === 'image/webp' ? 'WebP' : 'JPEG',
+      savedPct,
+    };
+  } finally {
+    URL.revokeObjectURL(srcUrl);
+  }
+}
+
 const EYE_SVG =
   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF_SVG =
@@ -60,20 +216,15 @@ function validateStrongPasswordClient(pw) {
 
 let cachedPdfjsLib = null;
 
-async function extractPdfFirstPageCover(pdfFile) {
-  if (!pdfFile) return null;
-  const isPdf = pdfFile.type === 'application/pdf' || /\.pdf$/i.test(pdfFile.name || '');
-  if (!isPdf) return null;
-
+async function renderPdfFirstPageFromSource(sourceOpts) {
   if (!cachedPdfjsLib) {
     const mod = await import('/vendor/pdfjs/pdf.min.mjs');
     mod.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
     cachedPdfjsLib = mod;
   }
 
-  const data = new Uint8Array(await pdfFile.arrayBuffer());
   const loadingTask = cachedPdfjsLib.getDocument({
-    data,
+    ...sourceOpts,
     cMapUrl: '/vendor/pdfjs/cmaps/',
     cMapPacked: true,
     standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
@@ -119,6 +270,19 @@ async function extractPdfFirstPageCover(pdfFile) {
       } catch {}
     }
   }
+}
+
+async function extractPdfFirstPageCover(pdfFile) {
+  if (!pdfFile) return null;
+  const isPdf = pdfFile.type === 'application/pdf' || /\.pdf$/i.test(pdfFile.name || '');
+  if (!isPdf) return null;
+  const data = new Uint8Array(await pdfFile.arrayBuffer());
+  return renderPdfFirstPageFromSource({ data });
+}
+
+async function extractPdfFirstPageCoverFromUrl(pdfUrl) {
+  if (!pdfUrl) return null;
+  return renderPdfFirstPageFromSource({ url: pdfUrl });
 }
 
 /**
@@ -252,12 +416,13 @@ function extractYouTubePreviewId(raw) {
 export async function mountAdmin(container, { navigate, showToast }) {
   const state = {
     auth: null,
-    tab: 'overview', // overview | books | films | add | categories | accounts | audit | security
-    addType: '', // '' (chooser) | 'book' | 'film'
+    tab: 'overview', // overview | books | films | sketches | add | categories | collective | accounts | appearance | home | about | donate | music | audit | security
+    addType: '', // '' (chooser) | 'book' | 'film' | 'sketch'
     dashboard: null,
     branding: { site_name: 'Arsip Bawah Tanah', site_tagline: 'Pustaka Digital Terbuka', site_logo: '' },
     books: [],
     films: [],
+    sketches: [],
     categories: [],
     accounts: [],
     auditLogs: [],
@@ -265,6 +430,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
     searchQuery: '',
     authMode: 'login', // login | 2fa | forgot | reset
     devResetToken: '',
+    galleryAdminId: '',
   };
 
   function isMaster() {
@@ -281,6 +447,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
       api.adminDashboard(),
       api.adminBooks({ status: state.statusFilter, q: state.searchQuery }),
       api.adminFilms({ status: state.statusFilter, q: state.searchQuery }),
+      api.adminSketches({ status: state.statusFilter, q: state.searchQuery }),
       api.getCategories(''),
       api.getBranding(),
     ];
@@ -292,11 +459,12 @@ export async function mountAdmin(container, { navigate, showToast }) {
     state.dashboard = results[0];
     state.books = results[1].books;
     state.films = results[2].films;
-    state.categories = results[3].categories;
-    state.branding = results[4];
+    state.sketches = results[3].sketches || [];
+    state.categories = results[4].categories;
+    state.branding = results[5];
     if (isMaster()) {
-      state.accounts = results[5].accounts;
-      state.auditLogs = results[6].logs;
+      state.accounts = results[6].accounts;
+      state.auditLogs = results[7].logs;
     } else {
       state.accounts = [];
       state.auditLogs = [];
@@ -550,14 +718,22 @@ export async function mountAdmin(container, { navigate, showToast }) {
     animateLoginPortal(container);
   }
 
+  let adminTabGsapCtx = null;
+
   function renderDashboard() {
+    if (adminTabGsapCtx) {
+      try { adminTabGsapCtx.revert(); } catch {}
+      adminTabGsapCtx = null;
+    }
     const s = state.dashboard.stats;
+    const skStats = state.dashboard.sketchStats || { total_sketches: state.sketches.length, publik_sketches: 0 };
     const maxMb = state.dashboard.settings.max_upload_mb;
+    const authEnabled = state.dashboard.settings.auth_enabled !== false;
     const admin = state.auth.admin;
     const master = isMaster();
 
     // Prevent child from landing on master-only tabs
-    if (!master && ['categories', 'accounts', 'audit', 'appearance', 'about', 'home'].includes(state.tab)) {
+    if (!master && ['categories', 'accounts', 'audit', 'appearance', 'about', 'home', 'donate', 'music'].includes(state.tab)) {
       state.tab = 'overview';
     }
 
@@ -578,16 +754,40 @@ export async function mountAdmin(container, { navigate, showToast }) {
           </div>
         </div>
 
+        ${
+          !authEnabled && master
+            ? `
+          <div class="admin-auth-warning" role="alert">
+            <div>
+              <strong>⚠ ${L('VERIFIKASI 2FA (AUTHENTICATOR) SEDANG DINONAKTIFKAN SEMENTARA', 'GLOBAL 2FA VERIFICATION IS TEMPORARILY DISABLED')}</strong>
+              <span>${L(
+                'Login email & password tetap wajib, namun permintaan kode 6 digit Authenticator dilewati sementara agar akun Child/Master yang lupa 2FA tetap bisa login.',
+                'Email & password login remains enforced, while 6-digit Authenticator codes are temporarily skipped so users locked out of 2FA can sign in.'
+              )}</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" id="banner-reenable-auth-btn">${L('Aktifkan 2FA Kembali', 'Re-enable 2FA')}</button>
+            </div>
+          </div>
+        `
+            : ''
+        }
+
         <div class="admin-tabs" role="tablist">
           <button type="button" class="pill ${state.tab === 'overview' ? 'active' : ''}" data-tab="overview">${L('Ringkasan', 'Overview')}</button>
           <button type="button" class="pill ${state.tab === 'add' ? 'active' : ''}" data-tab="add">${L('+ Tambah Koleksi', '+ Add Collection')}</button>
           <button type="button" class="pill ${state.tab === 'books' ? 'active' : ''}" data-tab="books">${L('Kelola Buku', 'Manage Books')} (${s.total_books})</button>
           <button type="button" class="pill ${state.tab === 'films' ? 'active' : ''}" data-tab="films">${L('Kelola Film', 'Manage Films')} (${s.total_films})</button>
+          <button type="button" class="pill ${state.tab === 'sketches' ? 'active' : ''}" data-tab="sketches">${L('Kelola Sketsa', 'Coloring Sketches')} (${skStats.total_sketches})</button>
           ${master ? `<button type="button" class="pill ${state.tab === 'categories' ? 'active' : ''}" data-tab="categories">${L('Kelola Kategori', 'Categories')} (${s.total_categories})</button>` : ''}
+          <button type="button" class="pill ${state.tab === 'collective' ? 'active' : ''}" data-tab="collective">${L('Tampilan Kolektif', 'Collective Display')}</button>
+          <button type="button" class="pill ${state.tab === 'gallery' ? 'active' : ''}" data-tab="gallery">${L('Galeri Kegiatan', 'Activity Gallery')}</button>
           ${master ? `<button type="button" class="pill ${state.tab === 'accounts' ? 'active' : ''}" data-tab="accounts">${L('Kelola Admin', 'Manage Admins')} (${s.total_admins})</button>` : ''}
           ${master ? `<button type="button" class="pill ${state.tab === 'appearance' ? 'active' : ''}" data-tab="appearance">${L('Header & Footer', 'Header & Footer')}</button>` : ''}
           ${master ? `<button type="button" class="pill ${state.tab === 'home' ? 'active' : ''}" data-tab="home">${L('Kontrol Beranda', 'Home Control')}</button>` : ''}
           ${master ? `<button type="button" class="pill ${state.tab === 'about' ? 'active' : ''}" data-tab="about">${L('Halaman Tentang', 'About Page')}</button>` : ''}
+          ${master ? `<button type="button" class="pill ${state.tab === 'donate' ? 'active' : ''}" data-tab="donate">${L('Donasi & QRIS', 'Donations & QRIS')}</button>` : ''}
+          ${master ? `<button type="button" class="pill ${state.tab === 'music' ? 'active' : ''}" data-tab="music">${L('Musik Latar', 'Background Music')}</button>` : ''}
           ${master ? `<button type="button" class="pill ${state.tab === 'audit' ? 'active' : ''}" data-tab="audit">${L('Log Aktivitas', 'Activity Log')}</button>` : ''}
           <button type="button" class="pill ${state.tab === 'security' ? 'active' : ''}" data-tab="security">${L('Profil & Keamanan', 'Profile & Security')}</button>
         </div>
@@ -595,6 +795,19 @@ export async function mountAdmin(container, { navigate, showToast }) {
         <div id="admin-tab-content"></div>
       </div>
     `;
+
+    const bannerReenableBtn = document.getElementById('banner-reenable-auth-btn');
+    if (bannerReenableBtn) {
+      bannerReenableBtn.addEventListener('click', async () => {
+        try {
+          await api.adminSetAuthEnabled(true);
+          showToast(L('Verifikasi 2FA login berhasil diaktifkan kembali.', 'Global 2FA verification re-enabled.'));
+          await init();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
 
     document.getElementById('quick-add-btn').addEventListener('click', () => {
       state.tab = 'add';
@@ -605,7 +818,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
     document.getElementById('admin-logout-btn').addEventListener('click', async () => {
       await api.adminLogout();
       showToast('Anda telah keluar dari CMS.');
-      state.auth = { authenticated: false };
+      state.auth = { authenticated: false, auth_enabled: authEnabled };
       state.authMode = 'login';
       renderAuthScreen();
     });
@@ -624,26 +837,46 @@ export async function mountAdmin(container, { navigate, showToast }) {
     else if (state.tab === 'add') renderUnifiedAddTab(tabHost, maxMb);
     else if (state.tab === 'books') renderBooksTab(tabHost);
     else if (state.tab === 'films') renderFilmsTab(tabHost);
+    else if (state.tab === 'sketches') renderSketchesTab(tabHost);
     else if (state.tab === 'categories' && master) renderCategoriesTab(tabHost);
+    else if (state.tab === 'collective') renderCollectiveControlTab(tabHost);
+    else if (state.tab === 'gallery') renderGalleryCmsTab(tabHost);
     else if (state.tab === 'accounts' && master) renderAccountsTab(tabHost, maxMb, admin);
     else if (state.tab === 'appearance' && master) renderAppearanceTab(tabHost);
     else if (state.tab === 'home' && master) renderHomeControlTab(tabHost);
     else if (state.tab === 'about' && master) renderAboutCmsTab(tabHost);
+    else if (state.tab === 'donate' && master) renderDonateCmsTab(tabHost);
+    else if (state.tab === 'music' && master) renderMusicCmsTab(tabHost);
     else if (state.tab === 'audit' && master) renderAuditTab(tabHost);
     else if (state.tab === 'security') renderSecurityTab(tabHost, admin);
 
     attachImageEditors(tabHost);
     attachPasswordToggles(tabHost);
+
+    if (window.gsap && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      adminTabGsapCtx = window.gsap.context(() => {
+        window.gsap.from('#admin-tab-content > .panel-card, #admin-tab-content > .admin-kpi-grid > .stat-tile, #admin-tab-content .admin-accounts-grid > .panel-card', {
+          y: 12,
+          opacity: 0,
+          duration: 0.36,
+          stagger: 0.04,
+          ease: 'power2.out',
+          clearProps: 'transform,opacity',
+        });
+      }, tabHost);
+    }
   }
 
   // =========================================================================
   // TAB 1: OVERVIEW
   // =========================================================================
   function renderOverviewTab(host, s) {
+    const skStats = state.dashboard?.sketchStats || { total_sketches: state.sketches.length, publik_sketches: 0 };
     host.innerHTML = `
       <div class="admin-kpi-grid">
         <div class="stat-tile"><span class="stat-val">${s.total_books}</span><span class="stat-label">${L(`Total Buku (${s.publik_books} publik)`, `Total Books (${s.publik_books} public)`)}</span></div>
         <div class="stat-tile"><span class="stat-val">${s.total_films}</span><span class="stat-label">${L(`Total Film (${s.publik_films} publik)`, `Total Films (${s.publik_films} public)`)}</span></div>
+        <div class="stat-tile"><span class="stat-val">${skStats.total_sketches || 0}</span><span class="stat-label">${L(`Sketsa Mewarnai (${skStats.publik_sketches || 0} publik)`, `Coloring Sketches (${skStats.publik_sketches || 0} public)`)}</span></div>
         <div class="stat-tile"><span class="stat-val">${Number(s.total_views).toLocaleString('id-ID')}</span><span class="stat-label">${L('Views Buku', 'Book Views')}</span></div>
         <div class="stat-tile"><span class="stat-val">${Number(s.total_film_views).toLocaleString('id-ID')}</span><span class="stat-label">${L('Views Film', 'Film Views')}</span></div>
         <div class="stat-tile"><span class="stat-val">${Number(s.total_readers).toLocaleString('id-ID')}</span><span class="stat-label">${L('Pembaca Unik', 'Unique Readers')}</span></div>
@@ -771,6 +1004,12 @@ export async function mountAdmin(container, { navigate, showToast }) {
               <h3>Film (Video YouTube)</h3>
               <p>Sematkan film dokumenter, arsip, atau fiksi independen dari link YouTube lengkap dengan poster otomatis & info kru.</p>
             </button>
+
+            <button type="button" class="type-choice-card" id="choose-sketch-btn">
+              <div class="type-choice-icon">🎨</div>
+              <h3>Sketsa Mewarnai (JPG)</h3>
+              <p>Unggah lembar sketsa gambar berformat JPG sebagai media mewarnai anak-anak yang bisa dilihat, dicetak, dan diunduh bebas.</p>
+            </button>
           </div>
         </div>
       `;
@@ -783,11 +1022,15 @@ export async function mountAdmin(container, { navigate, showToast }) {
         state.addType = 'film';
         renderDashboard();
       });
+      document.getElementById('choose-sketch-btn').addEventListener('click', () => {
+        state.addType = 'sketch';
+        renderDashboard();
+      });
       return;
     }
 
     if (state.addType === 'book') {
-      const bookCats = state.categories.filter((c) => c.type !== 'film');
+      const bookCats = state.categories.filter((c) => c.type === 'book');
       host.innerHTML = `
         <div class="panel-card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
@@ -803,7 +1046,10 @@ export async function mountAdmin(container, { navigate, showToast }) {
               </div>
               <div class="form-group">
                 <label for="up-cover">Sampul Buku (Opsional — otomatis dari Halaman 1 PDF jika kosong)</label>
-                <input id="up-cover" name="cover" type="file" accept="image/*" class="text-input">
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <input id="up-cover" name="cover" type="file" accept="image/*" class="text-input" style="flex:1;min-width:180px;">
+                  <button type="button" class="btn btn-sm hidden" id="up-cover-reset-btn">Hapus Sampul / Pakai Bawaan</button>
+                </div>
                 <div id="up-cover-auto-preview" style="margin-top:8px;"></div>
               </div>
               <div class="form-group">
@@ -929,18 +1175,44 @@ export async function mountAdmin(container, { navigate, showToast }) {
         runAutoCoverFromPdf(f);
       });
 
+      const resetCoverBtn = document.getElementById('up-cover-reset-btn');
       coverInput.addEventListener('change', () => {
         if (coverInput.files && coverInput.files.length > 0) {
           extractSeq++;
           clearAutoCover();
+          if (resetCoverBtn) resetCoverBtn.classList.remove('hidden');
           if (autoPreviewEl) {
             autoPreviewEl.innerHTML = `<small style="color:var(--accent);font-family:var(--font-mono);font-size:0.75rem;">✓ Menggunakan sampul manual pilihan Anda.</small>`;
           }
         } else {
+          if (resetCoverBtn) resetCoverBtn.classList.add('hidden');
           const f = fileInput.files && fileInput.files[0];
           runAutoCoverFromPdf(f);
         }
       });
+
+      if (resetCoverBtn) {
+        resetCoverBtn.addEventListener('click', async () => {
+          const ok = await showConfirmDialog({
+            title: L('Hapus Sampul Manual', 'Remove Manual Cover'),
+            message: L(
+              'Hapus gambar sampul manual dan kembali ke sampul bawaan (Halaman 1 PDF atau tipografi standar)?',
+              'Remove the manual cover image and revert to the default cover (PDF Page 1 or standard typography)?'
+            ),
+            confirmText: L('Pakai Bawaan', 'Use Default'),
+          });
+          if (!ok) return;
+          coverInput.value = '';
+          const formCard = coverInput.closest('.form-group');
+          formCard?.querySelectorAll('.img-editor-badge').forEach((el) => el.remove());
+          resetCoverBtn.classList.add('hidden');
+          const f = fileInput.files && fileInput.files[0];
+          runAutoCoverFromPdf(f);
+          if (!f && autoPreviewEl) {
+            autoPreviewEl.innerHTML = `<small style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.75rem;">✓ Sampul manual dihapus — akan menggunakan sampul bawaan saat terbit.</small>`;
+          }
+        });
+      }
 
       document.getElementById('upload-book-form').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -987,6 +1259,170 @@ export async function mountAdmin(container, { navigate, showToast }) {
         } finally {
           btn.disabled = false;
           btn.textContent = 'Unggah & Terbitkan Buku';
+        }
+      });
+      return;
+    }
+
+    if (state.addType === 'sketch') {
+      const sketchCats = state.categories.filter((c) => c.type === 'sketch');
+      host.innerHTML = `
+        <div class="panel-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
+            <h2 style="margin:0;">${L('Tambah Sketsa Mewarnai (Gambar JPG)', 'Add Coloring Sketch (JPG Image)')}</h2>
+            <button type="button" class="btn btn-sm" id="back-type-btn">← ${L('Ganti Tipe Koleksi', 'Change Collection Type')}</button>
+          </div>
+          <div id="sketch-upload-feedback"></div>
+          <form id="upload-sketch-form">
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="sk-file">${L('Gambar Sketsa JPG * (Otomatis dikompres, maks. 5 MB)', 'JPG Sketch Image * (Auto-compressed, max 5 MB)')}</label>
+                <input id="sk-file" name="sketchImage" type="file" accept=".jpg,.jpeg,image/jpeg" class="text-input" data-no-editor="1" required>
+                <small style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.75rem;">
+                  ${L('Gambar asli langsung dipakai tanpa potong/edit & otomatis dikompres hingga ≤ 5 MB agar tetap tajam saat dicetak anak-anak.', 'Original image is kept uncropped and automatically compressed ≤ 5 MB for crisp kid-friendly printing.')}
+                </small>
+                <div id="sk-upload-preview" style="margin-top:8px;"></div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:12px;">
+                <div class="form-group">
+                  <label for="sk-title">${L('Judul Sketsa *', 'Sketch Title *')}</label>
+                  <input id="sk-title" name="title" maxlength="160" class="text-input" required placeholder="${L('Contoh: Membaca di Taman Kota', 'e.g., Reading in the City Park')}">
+                </div>
+                <div class="form-group">
+                  <label for="sk-artist">${L('Ilustrator / Kolektif', 'Illustrator / Collective')}</label>
+                  <input id="sk-artist" name="artist" maxlength="100" class="text-input" value="${esc(state.auth?.admin?.name || '')}" placeholder="${L('Nama ilustrator atau kolektif', 'Illustrator or collective name')}">
+                </div>
+                <div class="form-grid-2">
+                  <div class="form-group">
+                    <label for="sk-cat">${L('Kategori Sketsa Mewarnai', 'Coloring Sketch Category')}</label>
+                    <select id="sk-cat" name="category_id" class="select-input">
+                      <option value="">-- ${L('Pilih Kategori Sketsa', 'Choose Sketch Category')} --</option>
+                      ${sketchCats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="sk-status">${L('Status Publikasi', 'Publication Status')}</label>
+                    <select id="sk-status" name="status" class="select-input">
+                      <option value="publik">${L('Publik (Langsung Terbit)', 'Public (Publish Immediately)')}</option>
+                      <option value="draft">Draft</option>
+                      <option value="tersembunyi">${L('Tersembunyi', 'Hidden')}</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="sk-desc">${L('Deskripsi / Catatan Mewarnai', 'Description / Coloring Notes')}</label>
+              <textarea id="sk-desc" name="description" class="textarea-input" rows="3" placeholder="${L('Deskripsi singkat tema gambar untuk anak-anak atau orang tua...', 'Short description of the coloring sheet...')}"></textarea>
+            </div>
+            <button type="submit" class="btn btn-primary" id="sketch-submit-btn">${L('Unggah & Terbitkan Sketsa JPG', 'Upload & Publish JPG Sketch')}</button>
+          </form>
+        </div>
+      `;
+
+      document.getElementById('back-type-btn').addEventListener('click', () => {
+        state.addType = '';
+        renderDashboard();
+      });
+
+      const skFileInp = document.getElementById('sk-file');
+      const skPrevEl = document.getElementById('sk-upload-preview');
+      let skPrevUrl = '';
+      let readySketchFile = null;
+      let sketchCompressPromise = null;
+      let sketchSeq = 0;
+
+      const handleSketchFileSelect = (rawFile) => {
+        if (skPrevUrl) {
+          URL.revokeObjectURL(skPrevUrl);
+          skPrevUrl = '';
+        }
+        readySketchFile = null;
+        sketchCompressPromise = null;
+        if (!rawFile) {
+          skPrevEl.innerHTML = '';
+          return;
+        }
+        const seq = ++sketchSeq;
+        skPrevEl.innerHTML = `<small style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.75rem;">⏳ ${L('Mengompres gambar JPG otomatis...', 'Auto-compressing JPG image...')}</small>`;
+        sketchCompressPromise = compressSketchJpg(rawFile, 5 * 1024 * 1024)
+          .then((res) => {
+            if (seq !== sketchSeq) return null;
+            readySketchFile = res.file;
+            skPrevUrl = URL.createObjectURL(res.file);
+            skPrevEl.innerHTML = `
+              <div style="display:flex;align-items:center;gap:10px;padding:8px;border:1.5px solid var(--border);background:var(--surface);">
+                <img src="${skPrevUrl}" alt="Pratinjau Sketsa JPG" style="width:72px;height:54px;object-fit:contain;background:#fff;border:1px solid var(--border);flex-shrink:0;">
+                <div style="font-size:0.78rem;line-height:1.4;">
+                  <strong style="display:block;">${esc(res.file.name)}</strong>
+                  <span style="color:var(--accent);font-family:var(--font-mono);font-weight:700;">
+                    ✓ ${res.wasCompressed ? `${formatBytes(res.originalSize)} → ${formatBytes(res.compressedSize)}` : formatBytes(res.compressedSize)}
+                  </span>
+                  <span style="color:var(--text-muted);font-family:var(--font-mono);"> • ${res.width}×${res.height}px</span>
+                </div>
+              </div>
+            `;
+            return res.file;
+          })
+          .catch((err) => {
+            if (seq === sketchSeq) {
+              skPrevEl.innerHTML = `<div class="alert-box alert-error" style="padding:8px 10px;font-size:0.8rem;">${esc(err.message)}</div>`;
+            }
+            return null;
+          });
+      };
+
+      skFileInp.addEventListener('change', () => {
+        handleSketchFileSelect(skFileInp.files?.[0] || null);
+      });
+
+      document.getElementById('upload-sketch-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const btn = document.getElementById('sketch-submit-btn');
+        const fb = document.getElementById('sketch-upload-feedback');
+        btn.disabled = true;
+        btn.textContent = L('Memproses & mengunggah JPG...', 'Compressing & uploading JPG...');
+        fb.innerHTML = '';
+        try {
+          if (!readySketchFile && sketchCompressPromise) {
+            await sketchCompressPromise;
+          }
+          const rawFile = skFileInp.files?.[0];
+          if (!readySketchFile && rawFile) {
+            const res = await compressSketchJpg(rawFile, 5 * 1024 * 1024);
+            readySketchFile = res.file;
+          }
+          if (!readySketchFile) {
+            throw new Error(L('Pilih berkas sketsa JPG terlebih dahulu.', 'Please select a JPG sketch file first.'));
+          }
+          if (readySketchFile.size > 5 * 1024 * 1024) {
+            throw new Error(L('Ukuran file melebihi batas maksimal 5 MB setelah kompresi.', 'File size exceeds 5 MB after compression.'));
+          }
+          const fd = new FormData(form);
+          fd.set('sketchImage', readySketchFile, readySketchFile.name);
+          const res = await api.adminCreateSketch(fd);
+          showToast(res.message);
+          fb.innerHTML = `
+            <div class="alert-box alert-success">
+              <strong>${esc(res.message)}</strong><br>
+              <a href="/koleksi" data-link style="color:var(--accent);text-decoration:underline;font-weight:600;">${L('Lihat di Menu Koleksi Sketsa Mewarnai →', 'View in Coloring Sketches Collections →')}</a>
+            </div>
+          `;
+          form.reset();
+          readySketchFile = null;
+          sketchCompressPromise = null;
+          if (skPrevUrl) {
+            URL.revokeObjectURL(skPrevUrl);
+            skPrevUrl = '';
+          }
+          skPrevEl.innerHTML = '';
+          await loadCmsData();
+        } catch (err) {
+          fb.innerHTML = `<div class="alert-box alert-error">${esc(err.message)}</div>`;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = L('Unggah & Terbitkan Sketsa JPG', 'Upload & Publish JPG Sketch');
         }
       });
       return;
@@ -1368,7 +1804,12 @@ export async function mountAdmin(container, { navigate, showToast }) {
   }
 
   function openEditBookForm(target, book) {
-    const bookCats = state.categories.filter((c) => c.type !== 'film');
+    const bookCats = state.categories.filter((c) => c.type === 'book');
+    const hasCustomCover = Boolean(book.cover_path);
+    const isPdfBook = book.file_type === 'pdf' || /\.pdf$/i.test(book.file_path || '');
+    const resetCoverLabel = isPdfBook
+      ? L('Hapus Sampul / Pakai Halaman 1 PDF', 'Remove Cover / Use PDF Page 1')
+      : L('Hapus Sampul / Kembali ke Bawaan', 'Remove Cover / Use Default');
     target.innerHTML = `
       <div class="panel-card" style="border-color:var(--accent);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
@@ -1376,6 +1817,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
           <button type="button" class="btn btn-sm" id="close-edit-btn">Tutup</button>
         </div>
         <form id="edit-book-form">
+          <input type="hidden" name="cover_action" id="edit-book-cover-action" value="">
           <div class="form-grid-2">
             <div class="form-group"><label>Judul (Maks. 140 karakter)</label><input name="title" maxlength="140" class="text-input" required value="${esc(book.title)}"></div>
             <div class="form-group"><label>Penulis (Maks. 100 karakter)</label><input name="author" maxlength="100" class="text-input" required value="${esc(book.author)}"></div>
@@ -1404,9 +1846,31 @@ export async function mountAdmin(container, { navigate, showToast }) {
             </div>
           </div>
           <div class="form-group"><label>Deskripsi</label><textarea name="description" class="textarea-input" rows="3">${esc(book.description || '')}</textarea></div>
-          <div class="form-grid-2">
-            <div class="form-group"><label>Ganti PDF/EPUB (opsional)</label><input name="bookFile" type="file" accept=".pdf,.epub" class="text-input"></div>
-            <div class="form-group"><label>Ganti Sampul (opsional)</label><input name="cover" type="file" accept="image/*" class="text-input"></div>
+          <div class="form-grid-2" style="align-items:start;">
+            <div class="form-group"><label>Ganti PDF/EPUB (opsional)</label><input id="edit-book-file-input" name="bookFile" type="file" accept=".pdf,.epub" class="text-input"></div>
+            <div class="form-group">
+              <label>Sampul Buku (Proporsi Tetap 7:10)</label>
+              <div class="admin-cover-preview-wrap">
+                <div class="admin-cover-preview-frame" id="edit-book-cover-preview">
+                  ${
+                    hasCustomCover
+                      ? `<img src="${esc(book.cover_path)}" alt="${esc(book.title)}">`
+                      : `<div class="admin-cover-default-fallback"><span>SAMPUL BAWAAN</span><small>${esc(book.title)}</small></div>`
+                  }
+                </div>
+                <div style="flex:1;min-width:180px;display:flex;flex-direction:column;gap:8px;">
+                  <input id="edit-book-cover-input" name="cover" type="file" accept="image/*" class="text-input">
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <button type="button" class="btn btn-sm btn-danger ${hasCustomCover || isPdfBook ? '' : 'hidden'}" id="edit-book-reset-cover-btn">
+                      ${resetCoverLabel}
+                    </button>
+                    <small id="edit-book-cover-status" style="font-family:var(--font-mono);font-size:0.74rem;color:var(--text-muted);">
+                      ${hasCustomCover ? L('Menggunakan sampul tersimpan saat ini.', 'Using currently saved cover.') : L('Menggunakan sampul bawaan.', 'Using default cover.')}
+                    </small>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
           <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
         </form>
@@ -1415,10 +1879,123 @@ export async function mountAdmin(container, { navigate, showToast }) {
     target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     attachImageEditors(target);
     document.getElementById('close-edit-btn').addEventListener('click', () => (target.innerHTML = ''));
+
+    const editFileInp = document.getElementById('edit-book-file-input');
+    const editCoverInp = document.getElementById('edit-book-cover-input');
+    const editCoverAction = document.getElementById('edit-book-cover-action');
+    const editCoverPreview = document.getElementById('edit-book-cover-preview');
+    const editCoverResetBtn = document.getElementById('edit-book-reset-cover-btn');
+    const editCoverStatus = document.getElementById('edit-book-cover-status');
+    let editCoverBlobUrl = '';
+    let pendingAutoCoverFile = null;
+
+    if (editCoverInp) {
+      editCoverInp.addEventListener('change', () => {
+        if (editCoverBlobUrl) {
+          URL.revokeObjectURL(editCoverBlobUrl);
+          editCoverBlobUrl = '';
+        }
+        const f = editCoverInp.files?.[0];
+        if (f) {
+          pendingAutoCoverFile = null;
+          editCoverAction.value = '';
+          editCoverBlobUrl = URL.createObjectURL(f);
+          editCoverPreview.innerHTML = `<img src="${editCoverBlobUrl}" alt="Pratinjau Sampul Baru">`;
+          if (editCoverResetBtn) editCoverResetBtn.classList.remove('hidden');
+          if (editCoverStatus) {
+            editCoverStatus.textContent = L('Sampul baru siap disimpan (7:10).', 'New cover ready to save (7:10).');
+            editCoverStatus.style.color = 'var(--text-muted)';
+          }
+        }
+      });
+    }
+
+    if (editCoverResetBtn) {
+      editCoverResetBtn.addEventListener('click', async () => {
+        const newBookFile = editFileInp?.files?.[0] || null;
+        const newFileIsPdf = Boolean(newBookFile && (newBookFile.type === 'application/pdf' || /\.pdf$/i.test(newBookFile.name || '')));
+        const willExtractPdf = newFileIsPdf || (!newBookFile && isPdfBook && Boolean(book.file_path));
+
+        const ok = await showConfirmDialog({
+          title: willExtractPdf
+            ? L('Hapus Sampul & Ambil Halaman 1 PDF', 'Remove Cover & Use PDF Page 1')
+            : L('Hapus Sampul & Pakai Bawaan', 'Remove Cover & Use Default'),
+          message: willExtractPdf
+            ? L(
+                'Hapus sampul saat ini dan ganti otomatis menggunakan Halaman 1 dari PDF buku ini?',
+                'Remove the current cover and automatically use Page 1 of this PDF as the cover?'
+              )
+            : L(
+                'Hapus sampul buku saat ini dan kembalikan ke sampul tipografi bawaan?',
+                'Delete the current book cover and reset it to the default typography cover?'
+              ),
+          confirmText: willExtractPdf ? L('Ya, Pakai Halaman 1 PDF', 'Yes, Use PDF Page 1') : L('Ya, Pakai Bawaan', 'Yes, Reset Cover'),
+        });
+        if (!ok) return;
+
+        if (editCoverBlobUrl) {
+          URL.revokeObjectURL(editCoverBlobUrl);
+          editCoverBlobUrl = '';
+        }
+        editCoverInp.value = '';
+        editCoverInp.closest('.form-group')?.querySelectorAll('.ie-inline-preview, .img-editor-badge').forEach((el) => el.remove());
+
+        if (willExtractPdf) {
+          editCoverResetBtn.disabled = true;
+          if (editCoverStatus) {
+            editCoverStatus.textContent = L('⏳ Mengambil sampul dari Halaman 1 PDF...', '⏳ Extracting cover from PDF Page 1...');
+            editCoverStatus.style.color = 'var(--text-muted)';
+          }
+          try {
+            const extracted = newFileIsPdf
+              ? await extractPdfFirstPageCover(newBookFile)
+              : await extractPdfFirstPageCoverFromUrl(book.file_path);
+            if (extracted?.file) {
+              pendingAutoCoverFile = extracted.file;
+              editCoverBlobUrl = extracted.previewUrl || '';
+              editCoverAction.value = '';
+              editCoverPreview.innerHTML = `<img src="${editCoverBlobUrl}" alt="Sampul Halaman 1 PDF">`;
+              if (editCoverStatus) {
+                editCoverStatus.textContent = L(
+                  `✓ Menggunakan Halaman 1 PDF (${extracted.pageCount} hal.) — klik Simpan Perubahan.`,
+                  `✓ Using PDF Page 1 (${extracted.pageCount} pages) — click Save Changes.`
+                );
+                editCoverStatus.style.color = 'var(--accent)';
+              }
+              return;
+            }
+          } catch (err) {
+            console.warn('[EditAutoCover] Gagal ekstrak Halaman 1 PDF:', err);
+          } finally {
+            editCoverResetBtn.disabled = false;
+          }
+        }
+
+        pendingAutoCoverFile = null;
+        editCoverAction.value = 'reset_default';
+        editCoverPreview.innerHTML = `<div class="admin-cover-default-fallback"><span>SAMPUL BAWAAN</span><small>${esc(book.title)}</small></div>`;
+        editCoverResetBtn.classList.add('hidden');
+        if (editCoverStatus) {
+          editCoverStatus.textContent = L('Sampul ditandai untuk direset ke bawaan saat disimpan.', 'Marked to reset to default cover on save.');
+          editCoverStatus.style.color = 'var(--accent)';
+        }
+      });
+    }
+
     document.getElementById('edit-book-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
-        await api.adminUpdateBook(book.id, new FormData(e.currentTarget));
+        const fd = new FormData(e.currentTarget);
+        const hasManual = editCoverInp?.files && editCoverInp.files.length > 0;
+        if (!hasManual && pendingAutoCoverFile) {
+          fd.set('cover', pendingAutoCoverFile, pendingAutoCoverFile.name);
+          fd.set('cover_action', '');
+        }
+        await api.adminUpdateBook(book.id, fd);
+        if (editCoverBlobUrl) {
+          URL.revokeObjectURL(editCoverBlobUrl);
+          editCoverBlobUrl = '';
+        }
         showToast('Perubahan buku disimpan.');
         await loadCmsData();
         renderDashboard();
@@ -1710,8 +2287,10 @@ export async function mountAdmin(container, { navigate, showToast }) {
   // TAB 5: KELOLA KATEGORI (EXCLUSIVE MASTER ONLY — ADD, EDIT, REORDER, DELETE)
   // =========================================================================
   function renderCategoriesTab(host) {
-    const bookCats = state.categories.filter((c) => c.type !== 'film');
+    const master = isMaster();
+    const bookCats = state.categories.filter((c) => c.type === 'book');
     const filmCats = state.categories.filter((c) => c.type === 'film');
+    const sketchCats = state.categories.filter((c) => c.type === 'sketch');
 
     const renderGroupTable = (title, groupType, list) => `
       <div class="panel-card">
@@ -1746,7 +2325,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
                       </div>
                     </td>
                     <td><strong>${esc(c.name)}</strong><br><small style="color:var(--text-muted);">${esc(c.name_en)}</small></td>
-                    <td style="font-family:var(--font-mono);">${groupType === 'film' ? c.film_count : c.book_count}</td>
+                    <td style="font-family:var(--font-mono);">${groupType === 'film' ? c.film_count : groupType === 'sketch' ? (c.sketch_count || 0) : c.book_count}</td>
                     <td>
                       <div style="display:flex;gap:6px;">
                         <button type="button" class="btn btn-sm edit-cat-btn" data-id="${c.id}">Edit</button>
@@ -1768,22 +2347,34 @@ export async function mountAdmin(container, { navigate, showToast }) {
       <div class="form-grid-2" style="align-items:start;">
         <div class="panel-card">
           <h2 id="cat-form-heading">Tambah Kategori / Genre Baru</h2>
+          ${
+            !master
+              ? `<p style="color:var(--text-muted);margin-top:-6px;font-size:0.84rem;">${L('Sebagai Admin Child, Anda dapat mengelola dan mengurutkan kategori <strong>Sketsa Mewarnai (JPG)</strong>.', 'As Child Admin, you can manage and reorder <strong>Coloring Sketch (JPG)</strong> categories.')}</p>`
+              : ''
+          }
           <form id="create-cat-form">
             <input type="hidden" name="edit_id" value="">
             <div class="form-group">
               <label>Tipe Kategori *</label>
               <select name="type" class="select-input">
-                <option value="book">Kategori Buku (E-Book)</option>
-                <option value="film">Genre / Kategori Film</option>
+                ${
+                  master
+                    ? `
+                  <option value="book">Kategori Buku (E-Book)</option>
+                  <option value="film">Genre / Kategori Film</option>
+                  <option value="sketch">Sketsa Mewarnai (JPG)</option>
+                `
+                    : `<option value="sketch">Sketsa Mewarnai (JPG)</option>`
+                }
               </select>
             </div>
             <div class="form-group">
               <label>Nama Kategori (Indonesia) *</label>
-              <input name="name" class="text-input" required placeholder="Contoh: Ekologi Politik / Dokumenter">
+              <input name="name" class="text-input" required placeholder="Contoh: Ekologi Politik / Sketsa Hewan">
             </div>
             <div class="form-group">
               <label>Nama Kategori (Inggris)</label>
-              <input name="name_en" class="text-input" placeholder="Contoh: Political Ecology / Documentary">
+              <input name="name_en" class="text-input" placeholder="Contoh: Political Ecology / Animal Sketches">
             </div>
             <div class="form-group">
               <label>Deskripsi</label>
@@ -1796,9 +2387,10 @@ export async function mountAdmin(container, { navigate, showToast }) {
           </form>
         </div>
 
-        <div>
-          ${renderGroupTable('Urutan Kategori Buku (Beranda)', 'book', bookCats)}
-          ${renderGroupTable('Urutan Genre / Kategori Film', 'film', filmCats)}
+        <div style="display:flex;flex-direction:column;gap:18px;">
+          ${master ? renderGroupTable('Urutan Kategori Buku (Beranda)', 'book', bookCats) : ''}
+          ${master ? renderGroupTable('Urutan Genre / Kategori Film', 'film', filmCats) : ''}
+          ${renderGroupTable('Urutan Kategori Sketsa Mewarnai (JPG)', 'sketch', sketchCats)}
         </div>
       </div>
     `;
@@ -2055,6 +2647,29 @@ export async function mountAdmin(container, { navigate, showToast }) {
             </div>
             <button type="submit" class="btn btn-sm">${L('Simpan Batas Upload', 'Save Upload Limit')}</button>
           </form>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:24px 0;">
+
+          ${(() => {
+            const authOn = state.dashboard?.settings?.auth_enabled !== false;
+            return `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <h3 style="margin:0;">${L('Verifikasi 2FA Global (Authenticator)', 'Global 2FA Verification (Authenticator)')}</h3>
+                <span class="status-badge ${authOn ? 'status-publik' : 'status-tersembunyi'}">
+                  ${authOn ? L('2FA AKTIF', '2FA ENFORCED') : L('2FA DINONAKTIFKAN', '2FA PAUSED')}
+                </span>
+              </div>
+              <p style="color:var(--text-muted);font-size:0.82rem;margin:0 0 12px;">
+                ${L(
+                  'Login email & password tetap aktif. Nonaktifkan 2FA global sementara jika ada akun Child yang lupa kode Authenticator agar mereka tetap bisa masuk dan mengatur ulang 2FA-nya.',
+                  'Email & password login always stays active. Temporarily pause global 2FA if a Child account lost their Authenticator access so they can still sign in.'
+                )}
+              </p>
+              <button type="button" class="btn btn-sm ${authOn ? 'btn-danger' : 'btn-primary'}" id="toggle-auth-enabled-btn">
+                ${authOn ? L('Nonaktifkan 2FA Global Sementara', 'Pause Global 2FA Temporarily') : L('Aktifkan 2FA Global Kembali', 'Re-enable Global 2FA')}
+              </button>
+            `;
+          })()}
         </div>
 
         <div class="panel-card">
@@ -2079,6 +2694,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
                   <div class="account-item-badges">
                     <span class="status-badge ${a.role === 'master' ? 'status-publik' : 'status-draft'}">${esc(a.role.toUpperCase())}</span>
                     <span class="status-badge ${a.is_active ? 'status-publik' : 'status-tersembunyi'}">${a.is_active ? L('Aktif', 'Active') : L('Nonaktif', 'Inactive')}</span>
+                    ${a.totp_enabled ? `<span class="status-badge status-publik">2FA ${L('AKTIF', 'ON')}</span>` : ''}
                   </div>
                 </div>
 
@@ -2088,6 +2704,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
                   </span>
                   <div class="account-item-actions">
                     <button type="button" class="btn btn-sm edit-acc-btn" data-id="${a.id}">${L('Edit', 'Edit')}</button>
+                    ${a.totp_enabled ? `<button type="button" class="btn btn-sm reset-2fa-acc-btn" data-id="${a.id}" data-name="${esc(a.name)}">${L('Nonaktifkan 2FA', 'Disable 2FA')}</button>` : ''}
                     ${
                       a.id === currentAdmin.id
                         ? `<span class="account-self-tag">${L('Akun Anda', 'Your Account')}</span>`
@@ -2150,6 +2767,15 @@ export async function mountAdmin(container, { navigate, showToast }) {
                     ? `<div class="form-group" style="justify-content:center;">
                          <label style="display:flex;align-items:center;gap:8px;font-weight:500;">
                            <input type="checkbox" name="remove_avatar" value="1"> Hapus logo/foto profil saat ini
+                         </label>
+                       </div>`
+                    : ''
+                }
+                ${
+                  acc.totp_enabled
+                    ? `<div class="form-group" style="justify-content:center;">
+                         <label style="display:flex;align-items:center;gap:8px;font-weight:600;color:var(--accent);">
+                           <input type="checkbox" name="remove_2fa" value="1"> Nonaktifkan &amp; hapus 2FA (Authenticator) akun ini
                          </label>
                        </div>`
                     : ''
@@ -2233,6 +2859,36 @@ export async function mountAdmin(container, { navigate, showToast }) {
       }
     });
 
+    const toggleAuthBtn = document.getElementById('toggle-auth-enabled-btn');
+    if (toggleAuthBtn) {
+      toggleAuthBtn.addEventListener('click', async () => {
+        const currentlyOn = state.dashboard?.settings?.auth_enabled !== false;
+        const ok = await showConfirmDialog({
+          title: currentlyOn
+            ? L('Nonaktifkan 2FA Global Sementara?', 'Pause Global 2FA Temporarily?')
+            : L('Aktifkan 2FA Global Kembali?', 'Re-enable Global 2FA?'),
+          message: currentlyOn
+            ? L(
+                'Email & password tetap wajib untuk login, tetapi kode 6 digit Authenticator akan dilewati sementara agar akun yang lupa 2FA tetap bisa login.',
+                'Email & password login stays enforced, while 6-digit Authenticator codes will be skipped so accounts locked out of 2FA can sign in.'
+              )
+            : L(
+                'Aktifkan kembali kewajiban kode 6 digit Authenticator bagi akun yang menyalakan 2FA?',
+                'Re-enable 6-digit Authenticator verification for accounts that have 2FA enabled?'
+              ),
+          confirmText: currentlyOn ? L('Ya, Nonaktifkan 2FA Global', 'Yes, Pause Global 2FA') : L('Ya, Aktifkan 2FA', 'Yes, Enable 2FA'),
+        });
+        if (!ok) return;
+        try {
+          const res = await api.adminSetAuthEnabled(!currentlyOn);
+          showToast(res.message);
+          await init();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+
     host.querySelectorAll('.toggle-acc-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-id');
@@ -2240,6 +2896,29 @@ export async function mountAdmin(container, { navigate, showToast }) {
         try {
           await api.adminToggleAccountStatus(id, !currentlyActive);
           showToast(currentlyActive ? 'Akun dinonaktifkan.' : 'Akun diaktifkan kembali.');
+          await loadCmsData();
+          renderDashboard();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    host.querySelectorAll('.reset-2fa-acc-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const name = btn.getAttribute('data-name');
+        const ok = await showConfirmDialog({
+          title: L('Reset 2FA (Authenticator) Akun', 'Reset Account 2FA (Authenticator)'),
+          message: L(
+            `Matikan dan hapus kunci Authenticator (2FA) untuk akun "${name}"? Pengguna bisa login ulang hanya dengan email & password, lalu mengatur 2FA baru jika diinginkan.`,
+            `Disable and clear Authenticator (2FA) for "${name}"? The user can sign in with email & password again.`
+          ),
+          confirmText: L('Reset 2FA', 'Reset 2FA'),
+        });
+        if (!ok) return;
+        try {
+          const res = await api.adminResetAccount2FA(btn.getAttribute('data-id'));
+          showToast(res.message);
           await loadCmsData();
           renderDashboard();
         } catch (err) {
@@ -3422,6 +4101,1212 @@ export async function mountAdmin(container, { navigate, showToast }) {
         }
       });
     }
+  }
+
+  // =========================================================================
+  // TAB 4B: KELOLA SKETSA MEWARNAI JPG (MASTER & CHILD)
+  // =========================================================================
+  function renderSketchesTab(host) {
+    const sketchCats = state.categories.filter((c) => c.type === 'sketch');
+    host.innerHTML = `
+      <div class="panel-card">
+        <form id="admin-sketch-filter-form" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;margin-bottom:16px;">
+          <input id="admin-sketch-search" type="search" class="text-input" style="flex:1;min-width:220px;" placeholder="${L('Cari judul sketsa, ilustrator, kategori...', 'Search sketch title, artist, category...')}" value="${esc(state.searchQuery)}">
+          <select id="admin-sketch-status-filter" class="select-input">
+            <option value="">${L('Semua Status', 'All Statuses')}</option>
+            <option value="publik" ${state.statusFilter === 'publik' ? 'selected' : ''}>Publik</option>
+            <option value="draft" ${state.statusFilter === 'draft' ? 'selected' : ''}>Draft</option>
+            <option value="tersembunyi" ${state.statusFilter === 'tersembunyi' ? 'selected' : ''}>Tersembunyi</option>
+          </select>
+          <button type="submit" class="btn btn-sm">${L('Terapkan', 'Apply')}</button>
+          ${state.searchQuery || state.statusFilter ? `<button type="button" class="btn btn-sm" id="admin-sketch-filter-reset">Reset</button>` : ''}
+        </form>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>${L('Sketsa JPG', 'JPG Sketch')}</th><th>${L('Kategori', 'Category')}</th><th>${L('Pengunggah', 'Uploader')}</th><th>${L('Dilihat / Unduh', 'Views / DL')}</th><th>Status</th><th>${L('Aksi', 'Action')}</th></tr>
+            </thead>
+            <tbody>
+              ${
+                state.sketches.length === 0
+                  ? `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px;">${L('Belum ada sketsa mewarnai.', 'No coloring sketches found.')}</td></tr>`
+                  : state.sketches
+                      .map(
+                        (sk) => `
+                <tr>
+                  <td>
+                    <div style="display:flex;gap:10px;align-items:center;">
+                      <img src="${esc(sk.image_path)}" alt="${esc(sk.title)}" style="width:52px;height:40px;object-fit:contain;background:#fff;border:1px solid var(--border);flex-shrink:0;">
+                      <div>
+                        <strong>${esc(sk.title)}</strong><br>
+                        <small style="color:var(--text-muted);">${esc(sk.artist || '-')}</small>
+                      </div>
+                    </div>
+                  </td>
+                  <td>${esc(sk.category_name || '-')}</td>
+                  <td style="font-size:0.82rem;">${esc(sk.uploaded_by || '-')}</td>
+                  <td style="font-family:var(--font-mono);font-size:0.8rem;">👁 ${sk.views || 0} / ⬇ ${sk.downloads || 0}</td>
+                  <td>
+                    <select class="select-input sketch-status-sel" data-id="${sk.id}" style="padding:5px 8px;font-size:0.8rem;">
+                      <option value="publik" ${sk.status === 'publik' ? 'selected' : ''}>Publik</option>
+                      <option value="draft" ${sk.status === 'draft' ? 'selected' : ''}>Draft</option>
+                      <option value="tersembunyi" ${sk.status === 'tersembunyi' ? 'selected' : ''}>Tersembunyi</option>
+                    </select>
+                  </td>
+                  <td>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-sm edit-sketch-btn" data-id="${sk.id}">Edit</button>
+                      <button type="button" class="btn btn-danger btn-sm del-sketch-btn" data-id="${sk.id}" data-title="${esc(sk.title)}">${L('Hapus', 'Delete')}</button>
+                    </div>
+                  </td>
+                </tr>
+              `
+                      )
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div id="edit-sketch-container"></div>
+    `;
+
+    document.getElementById('admin-sketch-filter-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      state.searchQuery = document.getElementById('admin-sketch-search').value.trim();
+      state.statusFilter = document.getElementById('admin-sketch-status-filter').value;
+      await loadCmsData();
+      renderDashboard();
+    });
+
+    const resetBtn = document.getElementById('admin-sketch-filter-reset');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', async () => {
+        state.searchQuery = '';
+        state.statusFilter = '';
+        await loadCmsData();
+        renderDashboard();
+      });
+    }
+
+    host.querySelectorAll('.sketch-status-sel').forEach((sel) => {
+      sel.addEventListener('change', async () => {
+        try {
+          await api.adminUpdateSketchStatus(sel.getAttribute('data-id'), sel.value);
+          showToast(L('Status sketsa diperbarui.', 'Sketch status updated.'));
+          await loadCmsData();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    host.querySelectorAll('.edit-sketch-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sk = state.sketches.find((x) => x.id === Number(btn.getAttribute('data-id')));
+        if (!sk) return;
+        const target = document.getElementById('edit-sketch-container');
+        target.innerHTML = `
+          <div class="panel-card" style="border-color:var(--accent);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <h3 style="margin:0;">Edit Sketsa: ${esc(sk.title)}</h3>
+              <button type="button" class="btn btn-sm" id="close-edit-sketch">Tutup</button>
+            </div>
+            <form id="edit-sketch-form">
+              <div class="form-grid-2">
+                <div class="form-group"><label>Judul *</label><input name="title" maxlength="160" class="text-input" required value="${esc(sk.title)}"></div>
+                <div class="form-group"><label>Ilustrator / Kolektif</label><input name="artist" maxlength="100" class="text-input" value="${esc(sk.artist || '')}"></div>
+                <div class="form-group">
+                  <label>Kategori Sketsa Mewarnai</label>
+                  <select name="category_id" class="select-input">
+                    <option value="">-- Pilih Kategori --</option>
+                    ${sketchCats.map((c) => `<option value="${c.id}" ${c.id === sk.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Status</label>
+                  <select name="status" class="select-input">
+                    <option value="publik" ${sk.status === 'publik' ? 'selected' : ''}>Publik</option>
+                    <option value="draft" ${sk.status === 'draft' ? 'selected' : ''}>Draft</option>
+                    <option value="tersembunyi" ${sk.status === 'tersembunyi' ? 'selected' : ''}>Tersembunyi</option>
+                  </select>
+                </div>
+                <div class="form-group"><label>${L('Ganti Gambar JPG (Opsional — otomatis dikompres, maks. 5 MB)', 'Replace JPG Image (Optional — auto-compressed, max 5 MB)')}</label><input id="edit-sketch-file" name="sketchImage" type="file" accept=".jpg,.jpeg,image/jpeg" class="text-input" data-no-editor="1"></div>
+              </div>
+              <div class="form-group"><label>Deskripsi</label><textarea name="description" class="textarea-input" rows="3">${esc(sk.description || '')}</textarea></div>
+              <button type="submit" class="btn btn-primary">${L('Simpan Perubahan Sketsa', 'Save Sketch Changes')}</button>
+            </form>
+          </div>
+        `;
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        document.getElementById('close-edit-sketch').addEventListener('click', () => (target.innerHTML = ''));
+        document.getElementById('edit-sketch-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try {
+            const form = e.currentTarget;
+            const fd = new FormData(form);
+            const editFile = document.getElementById('edit-sketch-file')?.files?.[0];
+            if (editFile) {
+              const compressed = await compressSketchJpg(editFile, 5 * 1024 * 1024);
+              if (compressed.file.size > 5 * 1024 * 1024) {
+                throw new Error(L('Ukuran sketsa melebihi batas maksimal 5 MB.', 'Sketch image exceeds 5 MB limit.'));
+              }
+              fd.set('sketchImage', compressed.file, compressed.file.name);
+            }
+            await api.adminUpdateSketch(sk.id, fd);
+            showToast(L('Sketsa mewarnai diperbarui.', 'Coloring sketch updated.'));
+            await loadCmsData();
+            renderDashboard();
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      });
+    });
+
+    host.querySelectorAll('.del-sketch-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ok = await showConfirmDialog({
+          title: L('Hapus Sketsa Mewarnai', 'Delete Coloring Sketch'),
+          message: L(`Hapus permanen "${btn.getAttribute('data-title')}"?`, `Permanently delete "${btn.getAttribute('data-title')}"?`),
+          confirmText: L('Hapus Sketsa', 'Delete Sketch'),
+        });
+        if (!ok) return;
+        try {
+          await api.adminDeleteSketch(btn.getAttribute('data-id'));
+          showToast(L('Sketsa dihapus.', 'Sketch deleted.'));
+          await loadCmsData();
+          renderDashboard();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+
+  // =========================================================================
+  // TAB 5B: KONTROL TAMPILAN DETAIL KOLEKTIF (MASTER & CHILD)
+  // =========================================================================
+  async function renderCollectiveControlTab(host) {
+    host.innerHTML = `<div class="panel-card"><p style="color:var(--text-muted);margin:0;">${L('Memuat pengaturan tampilan kolektif...', 'Loading collective display settings...')}</p></div>`;
+    let data;
+    try {
+      data = await api.adminGetCollectiveControl();
+    } catch (err) {
+      host.innerHTML = `<div class="panel-card"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+      return;
+    }
+
+    const typeLabels = {
+      book: L('📚 Buku', '📚 Book'),
+      film: L('🎬 Film', '🎬 Film'),
+      sketch: L('🎨 Sketsa', '🎨 Sketch'),
+    };
+    const pool = [
+      ...(data.books || []).map((b) => ({ type: 'book', id: b.id, title: b.title, meta: b.author || '', thumb: b.cover_path || '' })),
+      ...(data.films || []).map((f) => ({ type: 'film', id: f.id, title: f.title, meta: f.director || '', thumb: f.poster_path || f.thumbnail_url || '' })),
+      ...(data.sketches || []).map((sk) => ({ type: 'sketch', id: sk.id, title: sk.title, meta: sk.artist || '', thumb: sk.image_path || '' })),
+    ];
+    const poolMap = new Map(pool.map((item) => [`${item.type}:${item.id}`, item]));
+
+    let pinnedOrder = (Array.isArray(data.featured_order) ? data.featured_order : [])
+      .map((entry) => poolMap.get(`${entry.type}:${entry.id}`))
+      .filter(Boolean);
+    const pinnedSet = new Set(pinnedOrder.map((x) => `${x.type}:${x.id}`));
+
+    function renderCollectiveUi() {
+      const unpinned = pool.filter((x) => !pinnedSet.has(`${x.type}:${x.id}`));
+      host.innerHTML = `
+        <div class="panel-card">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+            <div>
+              <h2 style="margin:0 0 4px;">${L('Kontrol Tampilan Detail Kolektif', 'Collective Page Display Control')}</h2>
+              <p style="margin:0;color:var(--text-muted);font-size:0.86rem;">
+                ${L(
+                  'Pilih konten unggulan dan atur urutannya (seret/drag atau tombol ↑ ↓) agar tampil paling awal di halaman publik kolektif Anda.',
+                  'Pin featured items and reorder them (drag or ↑ ↓ buttons) so they appear first on your public collective page.'
+                )}
+              </p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <a href="/kolektif/${encodeURIComponent(data.collective_name)}" data-link class="btn btn-sm">
+                ${L('Lihat Halaman Publik', 'View Public Page')} →
+              </a>
+              <button type="button" class="btn btn-primary btn-sm" id="save-collective-order-btn">
+                ${L('Simpan Perubahan', 'Save Changes')}
+              </button>
+            </div>
+          </div>
+
+          <h3 style="margin:12px 0 8px;">★ ${L('Konten Unggulan (Tampil Paling Awal di Halaman Kolektif)', 'Featured Items (Shown First on Collective Page)')} (${pinnedOrder.length})</h3>
+          <div class="collective-control-list" id="cc-pinned-list">
+            ${
+              pinnedOrder.length === 0
+                ? `<div class="empty-state" style="padding:20px;">${L('Belum ada item unggulan yang disematkan. Centang item di bawah untuk menampilkannya paling awal.', 'No pinned items yet. Pin any published item below to show it first.')}</div>`
+                : pinnedOrder
+                    .map(
+                      (item, idx) => `
+                  <div class="collective-control-row" draggable="true" data-cc-idx="${idx}">
+                    <div class="collective-row-left">
+                      <span title="${L('Seret untuk mengurutkan', 'Drag to reorder')}" style="cursor:grab;color:var(--text-faint);font-size:1.1rem;">⠿</span>
+                      <span class="mono" style="min-width:22px;font-weight:700;">#${idx + 1}</span>
+                      ${item.thumb ? `<img src="${esc(item.thumb)}" alt="" class="collective-row-thumb">` : ''}
+                      <div>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <span class="tag-pill">${typeLabels[item.type]}</span>
+                          <strong>${esc(item.title)}</strong>
+                        </div>
+                        ${item.meta ? `<small style="color:var(--text-muted);">${esc(item.meta)}</small>` : ''}
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                      <button type="button" class="btn btn-sm cc-move-btn" data-idx="${idx}" data-dir="-1" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                      <button type="button" class="btn btn-sm cc-move-btn" data-idx="${idx}" data-dir="1" ${idx === pinnedOrder.length - 1 ? 'disabled' : ''}>↓</button>
+                      <button type="button" class="btn btn-danger btn-sm cc-unpin-btn" data-key="${item.type}:${item.id}">${L('Lepas', 'Unpin')}</button>
+                    </div>
+                  </div>
+                `
+                    )
+                    .join('')
+            }
+          </div>
+
+          <h3 style="margin:22px 0 8px;">${L('Arsip Terbit Lainnya Milik Kolektif', 'Other Published Collective Archives')} (${unpinned.length})</h3>
+          <div class="collective-control-list">
+            ${
+              unpinned.length === 0
+                ? `<p style="color:var(--text-muted);font-size:0.86rem;">${L('Semua arsip terbit sudah disematkan atau belum ada arsip publik.', 'All published archives are pinned or none published yet.')}</p>`
+                : unpinned
+                    .map(
+                      (item) => `
+                  <div class="collective-control-row is-unpinned">
+                    <div class="collective-row-left">
+                      ${item.thumb ? `<img src="${esc(item.thumb)}" alt="" class="collective-row-thumb">` : ''}
+                      <div>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <span class="tag-pill">${typeLabels[item.type]}</span>
+                          <strong>${esc(item.title)}</strong>
+                        </div>
+                        ${item.meta ? `<small style="color:var(--text-muted);">${esc(item.meta)}</small>` : ''}
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary cc-pin-btn" data-key="${item.type}:${item.id}">
+                      ★ ${L('Tampilkan di Awal', 'Pin to Top')}
+                    </button>
+                  </div>
+                `
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+      `;
+
+      host.querySelectorAll('.cc-pin-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-key');
+          const item = poolMap.get(key);
+          if (!item || pinnedSet.has(key)) return;
+          pinnedOrder.push(item);
+          pinnedSet.add(key);
+          renderCollectiveUi();
+        });
+      });
+
+      host.querySelectorAll('.cc-unpin-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-key');
+          pinnedOrder = pinnedOrder.filter((x) => `${x.type}:${x.id}` !== key);
+          pinnedSet.delete(key);
+          renderCollectiveUi();
+        });
+      });
+
+      host.querySelectorAll('.cc-move-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-idx'));
+          const dir = Number(btn.getAttribute('data-dir'));
+          const next = idx + dir;
+          if (next < 0 || next >= pinnedOrder.length) return;
+          [pinnedOrder[idx], pinnedOrder[next]] = [pinnedOrder[next], pinnedOrder[idx]];
+          renderCollectiveUi();
+        });
+      });
+
+      const listEl = document.getElementById('cc-pinned-list');
+      let dragIdx = null;
+      listEl?.querySelectorAll('.collective-control-row[draggable="true"]').forEach((row) => {
+        row.addEventListener('dragstart', (e) => {
+          dragIdx = Number(row.getAttribute('data-cc-idx'));
+          row.style.opacity = '0.5';
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+        });
+        row.addEventListener('dragend', () => {
+          row.style.opacity = '';
+          dragIdx = null;
+        });
+        row.addEventListener('dragover', (e) => {
+          e.preventDefault();
+        });
+        row.addEventListener('drop', (e) => {
+          e.preventDefault();
+          const dropIdx = Number(row.getAttribute('data-cc-idx'));
+          if (dragIdx === null || dragIdx === dropIdx) return;
+          const [moved] = pinnedOrder.splice(dragIdx, 1);
+          pinnedOrder.splice(dropIdx, 0, moved);
+          dragIdx = null;
+          renderCollectiveUi();
+        });
+      });
+
+      document.getElementById('save-collective-order-btn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const payload = pinnedOrder.map((x) => ({ type: x.type, id: x.id }));
+          const res = await api.adminSaveCollectiveControl(payload);
+          showToast(res.message);
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+
+    renderCollectiveUi();
+  }
+
+  // =========================================================================
+  // TAB 7C: DONASI & QRIS (EXCLUSIVE MASTER ONLY)
+  // =========================================================================
+  async function renderDonateCmsTab(host) {
+    host.innerHTML = `<div class="panel-card"><p style="color:var(--text-muted);margin:0;">${L('Memuat pengaturan donasi & QRIS...', 'Loading donation & QRIS settings...')}</p></div>`;
+    let data;
+    try {
+      data = await api.adminGetDonations();
+    } catch (err) {
+      host.innerHTML = `<div class="panel-card"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+      return;
+    }
+
+    const donations = Array.isArray(data.donations) ? data.donations : [];
+    const formatRp = (n) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+
+    host.innerHTML = `
+      <div class="admin-accounts-grid">
+        <div class="panel-card">
+          <h2>${L('Pengaturan QRIS & Halaman Donasi', 'QRIS & Donation Page Settings')}</h2>
+          <form id="donate-settings-form">
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label>${L('Judul Halaman Donasi (ID)', 'Donation Page Title (ID)')}</label>
+                <input name="donate_title" maxlength="140" class="text-input" value="${esc(data.title || '')}" placeholder="Dukung Pustaka Jaringan">
+              </div>
+              <div class="form-group">
+                <label>${L('Judul Halaman Donasi (EN)', 'Donation Page Title (EN)')}</label>
+                <input name="donate_title_en" maxlength="140" class="text-input" value="${esc(data.title_en || '')}" placeholder="Support Pustaka Jaringan">
+              </div>
+            </div>
+            <div class="form-group">
+              <label>${L('Deskripsi Singkat (ID)', 'Short Description (ID)')}</label>
+              <textarea name="donate_desc" class="textarea-input" rows="2">${esc(data.description || '')}</textarea>
+            </div>
+            <div class="form-group">
+              <label>${L('Deskripsi Singkat (EN)', 'Short Description (EN)')}</label>
+              <textarea name="donate_desc_en" class="textarea-input" rows="2">${esc(data.description_en || '')}</textarea>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label>${L('Catatan di Bawah QRIS (ID)', 'Note Below QRIS (ID)')}</label>
+                <input name="donate_qris_note" maxlength="300" class="text-input" value="${esc(data.qris_note || '')}" placeholder="Pindai kode QRIS di atas...">
+              </div>
+              <div class="form-group">
+                <label>${L('Catatan di Bawah QRIS (EN)', 'Note Below QRIS (EN)')}</label>
+                <input name="donate_qris_note_en" maxlength="300" class="text-input" value="${esc(data.qris_note_en || '')}" placeholder="Scan the QRIS code above...">
+              </div>
+            </div>
+            <div class="form-group">
+              <label>${L('Unggah / Ganti Gambar QRIS (PNG/JPG/WebP)', 'Upload / Replace QRIS Image')}</label>
+              <input name="qrisImage" type="file" accept="image/*" class="text-input" data-no-editor="1">
+              ${
+                data.qris_image
+                  ? `<div style="margin-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+                       <div class="donate-qris-plate" style="max-width:120px;padding:8px;">
+                         <img src="${esc(data.qris_image)}" alt="QRIS Saat Ini" style="width:100%;height:auto;display:block;">
+                       </div>
+                       <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;">
+                         <input type="checkbox" name="remove_qris" value="1"> ${L('Hapus gambar QRIS saat ini', 'Remove current QRIS image')}
+                       </label>
+                     </div>`
+                  : ''
+              }
+            </div>
+            <button type="submit" class="btn btn-primary">${L('Simpan Pengaturan QRIS', 'Save QRIS Settings')}</button>
+          </form>
+        </div>
+
+        <div class="panel-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <h2 style="margin:0;">${L('Catatan Donasi Masuk', 'Incoming Donations Ledger')}</h2>
+            <span class="status-badge status-publik">${L('Total', 'Total')}: ${formatRp(data.total_amount)}</span>
+          </div>
+
+          <form id="donation-entry-form" style="margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid var(--border);">
+            <input type="hidden" name="edit_id" value="">
+            <h3 id="donation-form-heading" style="margin:0 0 10px;">${L('Tambah Catatan Donasi Baru', 'Add New Donation Record')}</h3>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label>${L('Nama Donatur / Kolektif *', 'Donor / Collective Name *')}</label>
+                <input name="donor_name" maxlength="100" class="text-input" required placeholder="Anonim / Kolektif Pembaca">
+              </div>
+              <div class="form-group">
+                <label>${L('Nominal (Rp) *', 'Amount (IDR) *')}</label>
+                <input name="amount" type="number" min="100" class="text-input" required placeholder="50000">
+              </div>
+              <div class="form-group">
+                <label>${L('Tanggal *', 'Date *')}</label>
+                <input name="donation_date" type="date" class="text-input" required value="${new Date().toISOString().slice(0, 10)}">
+              </div>
+              <div class="form-group">
+                <label>${L('Keterangan (Opsional)', 'Note (Optional)')}</label>
+                <input name="note" maxlength="200" class="text-input" placeholder="Dukungan server & cetak zine">
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button type="submit" class="btn btn-primary btn-sm" id="donation-submit-btn">${L('Tambah Donasi', 'Add Donation')}</button>
+              <button type="button" class="btn btn-sm hidden" id="donation-cancel-edit">${L('Batal Edit', 'Cancel Edit')}</button>
+            </div>
+          </form>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>${L('Tanggal', 'Date')}</th><th>${L('Donatur', 'Donor')}</th><th>${L('Nominal', 'Amount')}</th><th>${L('Keterangan', 'Note')}</th><th>${L('Aksi', 'Action')}</th></tr></thead>
+              <tbody>
+                ${
+                  donations.length === 0
+                    ? `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:18px;">${L('Belum ada catatan donasi.', 'No donations recorded yet.')}</td></tr>`
+                    : donations
+                        .map(
+                          (d) => `
+                    <tr>
+                      <td style="font-family:var(--font-mono);white-space:nowrap;">${esc(d.donation_date)}</td>
+                      <td><strong>${esc(d.donor_name)}</strong></td>
+                      <td style="font-family:var(--font-mono);color:var(--accent);font-weight:700;white-space:nowrap;">${formatRp(d.amount)}</td>
+                      <td>${esc(d.note || '-')}</td>
+                      <td>
+                        <div style="display:flex;gap:6px;">
+                          <button type="button" class="btn btn-sm edit-donation-btn" data-id="${d.id}">Edit</button>
+                          <button type="button" class="btn btn-danger btn-sm del-donation-btn" data-id="${d.id}">${L('Hapus', 'Delete')}</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `
+                        )
+                        .join('')
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('donate-settings-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api.adminSaveDonateSettings(new FormData(e.currentTarget));
+        showToast(res.message);
+        renderDonateCmsTab(host);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    const entryForm = document.getElementById('donation-entry-form');
+    const heading = document.getElementById('donation-form-heading');
+    const cancelBtn = document.getElementById('donation-cancel-edit');
+
+    host.querySelectorAll('.edit-donation-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const row = donations.find((d) => d.id === Number(btn.getAttribute('data-id')));
+        if (!row) return;
+        entryForm.elements.edit_id.value = String(row.id);
+        entryForm.elements.donor_name.value = row.donor_name || '';
+        entryForm.elements.amount.value = String(row.amount || '');
+        entryForm.elements.donation_date.value = row.donation_date || '';
+        entryForm.elements.note.value = row.note || '';
+        heading.textContent = `${L('Edit Donasi', 'Edit Donation')}: ${row.donor_name}`;
+        cancelBtn.classList.remove('hidden');
+      });
+    });
+
+    cancelBtn.addEventListener('click', () => {
+      entryForm.reset();
+      entryForm.elements.edit_id.value = '';
+      entryForm.elements.donation_date.value = new Date().toISOString().slice(0, 10);
+      heading.textContent = L('Tambah Catatan Donasi Baru', 'Add New Donation Record');
+      cancelBtn.classList.add('hidden');
+    });
+
+    entryForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(entryForm);
+      const editId = fd.get('edit_id');
+      const payload = {
+        donor_name: fd.get('donor_name'),
+        amount: Number(fd.get('amount')),
+        donation_date: fd.get('donation_date'),
+        note: fd.get('note'),
+      };
+      try {
+        if (editId) {
+          const res = await api.adminUpdateDonation(editId, payload);
+          showToast(res.message);
+        } else {
+          const res = await api.adminCreateDonation(payload);
+          showToast(res.message);
+        }
+        renderDonateCmsTab(host);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    host.querySelectorAll('.del-donation-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ok = await showConfirmDialog({
+          title: L('Hapus Catatan Donasi', 'Delete Donation Record'),
+          message: L('Hapus baris donasi ini dari rincian publik?', 'Delete this donation entry from the public ledger?'),
+          confirmText: L('Hapus Catatan', 'Delete Record'),
+        });
+        if (!ok) return;
+        try {
+          const res = await api.adminDeleteDonation(btn.getAttribute('data-id'));
+          showToast(res.message);
+          renderDonateCmsTab(host);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+
+  // =========================================================================
+  // TAB 7D: MUSIK LATAR PLATFORM (EXCLUSIVE MASTER ONLY)
+  // =========================================================================
+  async function renderMusicCmsTab(host) {
+    host.innerHTML = `<div class="panel-card"><p style="color:var(--text-muted);margin:0;">${L('Memuat pengaturan musik latar...', 'Loading background music settings...')}</p></div>`;
+    let data;
+    try {
+      data = await api.adminGetMusic();
+    } catch (err) {
+      host.innerHTML = `<div class="panel-card"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+      return;
+    }
+
+    const enabled = Boolean(data.enabled);
+    const autoplay = Boolean(data.autoplay);
+    const playMode = ['shuffle', 'sequential', 'single'].includes(data.play_mode) ? data.play_mode : 'shuffle';
+    const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+
+    host.innerHTML = `
+      <div class="admin-accounts-grid">
+        <div class="panel-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <h2 style="margin:0;">${L('Status Musik Latar Platform', 'Platform Music Status')}</h2>
+            <span class="status-badge ${enabled ? 'status-publik' : 'status-tersembunyi'}">
+              ${enabled ? L('AKTIF GLOBAL', 'GLOBALLY ON') : L('NONAKTIF', 'GLOBALLY OFF')}
+            </span>
+          </div>
+          <p style="color:var(--text-muted);font-size:0.84rem;margin:0 0 12px;">
+            ${L(
+              'Jika aktif, pemutar musik ringkas akan muncul di pojok kiri bawah bagi semua pengunjung.',
+              'When enabled, a compact music controller popup appears at the bottom-left for all visitors.'
+            )}
+          </p>
+          <button type="button" class="btn btn-sm ${enabled ? 'btn-danger' : 'btn-primary'}" id="toggle-global-music-btn">
+            ${enabled ? L('Matikan Musik Latar di Seluruh Platform', 'Disable Platform Music') : L('Aktifkan Musik Latar Platform', 'Enable Platform Music')}
+          </button>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:20px 0;">
+
+          <h2>${L('Pengaturan Mode Pemutaran', 'Playback Settings')}</h2>
+          <form id="music-playback-settings-form">
+            <div class="form-group">
+              <label for="music-autoplay-select">${L('Perilaku Saat Website Dibuka', 'Startup Playback Behavior')}</label>
+              <select id="music-autoplay-select" name="autoplay" class="text-input">
+                <option value="0" ${!autoplay ? 'selected' : ''}>${L('Manual — User klik tombol Play (Direkomendasikan)', 'Manual — User clicks Play button (Recommended)')}</option>
+                <option value="1" ${autoplay ? 'selected' : ''}>${L('Autoplay — Putar otomatis saat buka web / klik pertama', 'Autoplay — Auto-start on load / first interaction')}</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="music-playmode-select">${L('Urutan / Mode Playlist', 'Playlist Play Mode')}</label>
+              <select id="music-playmode-select" name="play_mode" class="text-input">
+                <option value="shuffle" ${playMode === 'shuffle' ? 'selected' : ''}>${L('Acak / Shuffle (Semua lagu yang diunggah)', 'Shuffle (Random across all uploaded tracks)')}</option>
+                <option value="sequential" ${playMode === 'sequential' ? 'selected' : ''}>${L('Berurutan (Playlist semua lagu)', 'Sequential (Play all tracks in order)')}</option>
+                <option value="single" ${playMode === 'single' ? 'selected' : ''}>${L('Ulang 1 Lagu Aktif saja', 'Loop single active track only')}</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm" id="save-music-settings-btn">${L('Simpan Pengaturan Pemutaran', 'Save Playback Settings')}</button>
+          </form>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:22px 0;">
+
+          <h2>${L('Unggah Lagu Baru', 'Upload New Track')}</h2>
+          <form id="upload-music-form">
+            <div class="form-group">
+              <label>${L('Berkas Audio * (MP3 / OGG / WAV / M4A, maks. 25 MB)', 'Audio File * (MP3 / OGG / WAV / M4A, max 25 MB)')}</label>
+              <input name="audioFile" type="file" accept=".mp3,.ogg,.wav,.m4a,audio/mpeg,audio/ogg,audio/wav,audio/mp4" class="text-input" required>
+            </div>
+            <div class="form-group">
+              <label>${L('Judul Lagu *', 'Track Title *')}</label>
+              <input name="title" maxlength="140" class="text-input" required placeholder="Contoh: Instrumental Akustik Jalanan">
+            </div>
+            <div class="form-group">
+              <label>${L('Nama Musisi / Kolektif', 'Artist / Collective')}</label>
+              <input name="artist" maxlength="100" class="text-input" placeholder="Pustaka Jaringan">
+            </div>
+            <div class="form-group">
+              <label style="display:flex;align-items:center;gap:8px;font-weight:500;">
+                <input type="checkbox" name="activate" value="1" checked>
+                ${L('Langsung jadikan lagu aktif setelah diunggah', 'Immediately set as active track after upload')}
+              </label>
+            </div>
+            <button type="submit" class="btn btn-primary" id="upload-music-btn">${L('Unggah Lagu', 'Upload Track')}</button>
+          </form>
+        </div>
+
+        <div class="panel-card">
+          <h2>${L('Daftar Lagu Tersedia', 'Available Tracks')} (${tracks.length})</h2>
+          <p style="color:var(--text-muted);font-size:0.82rem;margin:0 0 12px;">
+            ${L(
+              'Pada mode Acak / Berurutan, pengunjung dapat memutar & mengganti seluruh lagu di daftar ini lewat tombol Next/Shuffle. Lagu berlabel LAGU AKTIF menjadi lagu pembuka/default.',
+              'In Shuffle / Sequential mode, visitors can listen to & cycle through all uploaded tracks via the Next/Shuffle button. The ACTIVE TRACK is used as default/single loop.'
+            )}
+          </p>
+          <div class="collective-control-list">
+            ${
+              tracks.length === 0
+                ? `<div class="empty-state" style="padding:20px;">${L('Belum ada lagu yang diunggah. Unggah berkas audio di samping untuk mulai memutar musik latar.', 'No tracks uploaded yet. Upload an audio file to enable background music.')}</div>`
+                : tracks
+                    .map(
+                      (tr) => `
+                  <div class="collective-control-row" style="flex-direction:column;align-items:stretch;gap:10px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                      <div>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                          <strong>${esc(tr.title)}</strong>
+                          ${tr.is_active ? `<span class="status-badge status-publik">★ ${L('LAGU AKTIF', 'ACTIVE TRACK')}</span>` : ''}
+                        </div>
+                        <small style="color:var(--text-muted);">${esc(tr.artist || 'Pustaka Jaringan')}</small>
+                      </div>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                        ${!tr.is_active ? `<button type="button" class="btn btn-sm btn-primary activate-track-btn" data-id="${tr.id}">${L('Putar untuk User', 'Set Active')}</button>` : ''}
+                        <button type="button" class="btn btn-danger btn-sm del-track-btn" data-id="${tr.id}" data-title="${esc(tr.title)}">${L('Hapus', 'Delete')}</button>
+                      </div>
+                    </div>
+                    <audio controls preload="none" src="${esc(tr.file_path)}" style="width:100%;height:34px;"></audio>
+                  </div>
+                `
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('toggle-global-music-btn').addEventListener('click', async () => {
+      try {
+        const res = await api.adminToggleMusic(!enabled);
+        showToast(res.message);
+        if (typeof window.pjRefreshMusic === 'function') window.pjRefreshMusic();
+        renderMusicCmsTab(host);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    document.getElementById('music-playback-settings-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const saveBtn = document.getElementById('save-music-settings-btn');
+      saveBtn.disabled = true;
+      try {
+        const nextAuto = document.getElementById('music-autoplay-select').value === '1';
+        const nextMode = document.getElementById('music-playmode-select').value;
+        const res = await api.adminUpdateMusicSettings({ autoplay: nextAuto, play_mode: nextMode });
+        showToast(res.message);
+        if (typeof window.pjRefreshMusic === 'function') window.pjRefreshMusic();
+        renderMusicCmsTab(host);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('upload-music-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('upload-music-btn');
+      btn.disabled = true;
+      btn.textContent = L('Mengunggah lagu...', 'Uploading track...');
+      try {
+        const res = await api.adminUploadMusic(new FormData(e.currentTarget));
+        showToast(res.message);
+        if (typeof window.pjRefreshMusic === 'function') window.pjRefreshMusic();
+        renderMusicCmsTab(host);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = L('Unggah Lagu', 'Upload Track');
+      }
+    });
+
+    host.querySelectorAll('.activate-track-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await api.adminActivateMusic(btn.getAttribute('data-id'));
+          showToast(res.message);
+          if (typeof window.pjRefreshMusic === 'function') window.pjRefreshMusic();
+          renderMusicCmsTab(host);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    host.querySelectorAll('.del-track-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ok = await showConfirmDialog({
+          title: L('Hapus Lagu', 'Delete Track'),
+          message: L(`Hapus permanen lagu "${btn.getAttribute('data-title')}"?`, `Permanently delete track "${btn.getAttribute('data-title')}"?`),
+          confirmText: L('Hapus Lagu', 'Delete Track'),
+        });
+        if (!ok) return;
+        try {
+          const res = await api.adminDeleteMusic(btn.getAttribute('data-id'));
+          showToast(res.message);
+          if (typeof window.pjRefreshMusic === 'function') window.pjRefreshMusic();
+          renderMusicCmsTab(host);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+
+  // =========================================================================
+  // TAB 7E: SUB-GALERI KEGIATAN KOLEKTIF (MASTER & CHILD — MAKS. 10 FOTO)
+  // =========================================================================
+  async function renderGalleryCmsTab(host) {
+    host.innerHTML = `<div class="panel-card"><p style="color:var(--text-muted);margin:0;">${L('Memuat galeri kegiatan kolektif...', 'Loading collective activity gallery...')}</p></div>`;
+    let data;
+    try {
+      data = await api.adminGetGallery(isMaster() ? state.galleryAdminId : '');
+    } catch (err) {
+      host.innerHTML = `<div class="panel-card"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+      return;
+    }
+
+    const master = isMaster();
+    const maxActive = Number(data.max_active || 10);
+    const activeCount = Number(data.active_count || 0);
+    const photos = Array.isArray(data.photos) ? data.photos : [];
+    const activePhotos = photos.filter((p) => !p.is_archived);
+    const archivedPhotos = photos.filter((p) => p.is_archived);
+    const collectives = Array.isArray(data.collectives) ? data.collectives : [];
+    const quotaFull = activeCount >= maxActive;
+    const quotaPct = Math.min(100, Math.round((activeCount / maxActive) * 100));
+
+    host.innerHTML = `
+      <div class="panel-card" style="margin-bottom:18px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+          <div>
+            <h2 style="margin:0 0 4px;">${L('Sub-Galeri Kegiatan Kolektif (Photobooth Zine)', 'Collective Activity Gallery (Photobooth Zine)')}</h2>
+            <p style="margin:0;color:var(--text-muted);font-size:0.86rem;">
+              ${L(
+                'Foto dokumentasi hanya tampil di halaman Detail Kolektif (/kolektif/...) sebagai pengenalan kegiatan, maksimal 10 foto aktif.',
+                'Photos appear only on the Collective Detail page (/kolektif/...) as a collective showcase, capped at 10 active photos.'
+              )}
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            ${
+              master && collectives.length > 0
+                ? `<select id="gallery-collective-select" class="select-input" style="min-width:210px;">
+                     ${collectives
+                       .map(
+                         (c) => `<option value="${c.id}" ${c.id === data.admin_id ? 'selected' : ''}>${esc(c.name)} (${esc(c.role.toUpperCase())})</option>`
+                       )
+                       .join('')}
+                   </select>`
+                : ''
+            }
+            <a href="/kolektif/${encodeURIComponent(data.collective_name)}?tab=gallery" data-link class="btn btn-sm">
+              ${L('Lihat Galeri Publik', 'View Public Gallery')} →
+            </a>
+          </div>
+        </div>
+
+        <div class="gallery-quota-wrap">
+          <div class="gallery-quota-head">
+            <span class="mono" style="font-size:0.78rem;font-weight:700;">
+              ${L(`Kuota Galeri Aktif (${data.collective_name}):`, `Active Gallery Quota (${data.collective_name}):`)}
+              <strong style="color:${quotaFull ? '#C94F36' : 'var(--accent)'};">${activeCount} / ${maxActive} ${L('Foto', 'Photos')}</strong>
+            </span>
+            <span class="mono" style="font-size:0.74rem;color:var(--text-muted);">
+              ${L(`Diarsipkan: ${archivedPhotos.length}`, `Archived: ${archivedPhotos.length}`)}
+            </span>
+          </div>
+          <div class="gallery-quota-bar">
+            <div class="gallery-quota-fill ${quotaFull ? 'is-full' : ''}" style="width:${quotaPct}%;"></div>
+          </div>
+          ${
+            quotaFull
+              ? `<div class="alert-box" style="margin-top:10px;border-color:#C94F36;">
+                   <strong>⚠ ${L('Kuota 10 foto aktif penuh.', '10 active photos quota reached.')}</strong>
+                   ${L(
+                     'Arsipkan atau hapus foto lama agar bisa menampilkan foto baru, atau centang "Simpan ke Arsip" saat mengunggah.',
+                     'Archive or delete an existing photo to feature a new one, or check "Save to Archive" while uploading.'
+                   )}
+                 </div>`
+              : ''
+          }
+        </div>
+      </div>
+
+      <div class="admin-accounts-grid">
+        <!-- Upload & Auto-Compress Form -->
+        <div class="panel-card">
+          <h2>${L('Unggah Foto Kegiatan Baru', 'Upload New Activity Photo')}</h2>
+          <form id="gallery-upload-form">
+            <input type="hidden" name="admin_id" value="${data.admin_id}">
+            <div class="form-group">
+              <label for="gal-photo-file">${L('Pilih Foto (Otomatis Kompres ke WebP/JPEG Ringan) *', 'Choose Photo (Auto-Compressed Client-Side) *')}</label>
+              <input id="gal-photo-file" name="galleryPhoto" type="file" accept="image/*" class="text-input" data-no-editor="1" required>
+              <small style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.74rem;">
+                ${L('Gambar otomatis dikompres di browser sebelum diunggah (maks. 1600px, ≤ 1.2 MB).', 'Image is auto-compressed in your browser before upload (max 1600px, ≤ 1.2 MB).')}
+              </small>
+              <div id="gal-photo-preview" style="margin-top:8px;"></div>
+            </div>
+            <div class="form-group">
+              <label for="gal-caption">${L('Caption / Keterangan Singkat (Maks. 180 karakter)', 'Short Caption (Max 180 chars)')}</label>
+              <input id="gal-caption" name="caption" maxlength="180" class="text-input" placeholder="${L('Contoh: Lapak baca sore di Taman Kota bersama warga.', 'e.g., Afternoon street library session at the park.')}">
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="gal-date">${L('Tanggal / Bulan Kegiatan', 'Activity Date / Month')}</label>
+                <input id="gal-date" name="event_date" maxlength="40" class="text-input" placeholder="${L('Contoh: Des 2026 atau 12/12/2026', 'e.g., Dec 2026 or 2026-12-12')}">
+              </div>
+              <div class="form-group" style="justify-content:center;">
+                <label style="display:flex;align-items:center;gap:8px;font-weight:500;margin-top:18px;">
+                  <input type="checkbox" name="is_archived" id="gal-archived-chk" value="1" ${quotaFull ? 'checked' : ''}>
+                  ${L('Simpan ke Arsip (tidak tampil di 10 foto publik)', 'Save to Archive (hidden from public 10)')}
+                </label>
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary" id="gal-submit-btn">${L('Unggah Foto Kegiatan', 'Upload Activity Photo')}</button>
+          </form>
+        </div>
+
+        <!-- Active & Archived Gallery Manager -->
+        <div class="panel-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <div>
+              <h2 style="margin:0;">${L('Foto Galeri Aktif', 'Active Gallery Photos')} (${activePhotos.length}/${maxActive})</h2>
+              <small style="color:var(--text-muted);">${L('Seret baris atau klik ↑ / ↓ lalu klik Simpan Urutan.', 'Drag rows or click ↑ / ↓ then click Save Order.')}</small>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="gal-save-order-btn" disabled>${L('Simpan Urutan', 'Save Order')}</button>
+          </div>
+
+          <div class="collective-control-list" id="gal-active-list">
+            ${
+              activePhotos.length === 0
+                ? `<div class="empty-state" style="padding:20px;">${L('Belum ada foto aktif di galeri kolektif ini.', 'No active photos in this collective gallery yet.')}</div>`
+                : activePhotos
+                    .map(
+                      (p, idx) => `
+                  <div class="collective-control-row gallery-cms-row" draggable="true" data-gal-id="${p.id}">
+                    <div class="collective-row-left">
+                      <span title="${L('Geser urutan', 'Drag to reorder')}" style="cursor:grab;color:var(--text-faint);font-size:1.1rem;">⠿</span>
+                      <span class="mono gal-pos" style="min-width:22px;font-weight:700;">#${idx + 1}</span>
+                      <img src="${esc(p.image_path)}" alt="${esc(p.caption || '')}" class="gallery-cms-thumb">
+                      <div style="min-width:0;">
+                        <strong style="display:block;font-size:0.88rem;">${esc(p.caption || L('(Tanpa caption)', '(No caption)'))}</strong>
+                        <small style="color:var(--text-muted);font-family:var(--font-mono);">${esc(p.event_date || L('Tanpa tanggal', 'No date'))}</small>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+                      <button type="button" class="btn btn-sm gal-move-btn" data-dir="-1" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                      <button type="button" class="btn btn-sm gal-move-btn" data-dir="1" ${idx === activePhotos.length - 1 ? 'disabled' : ''}>↓</button>
+                      <button type="button" class="btn btn-sm gal-edit-btn" data-id="${p.id}">Edit</button>
+                      <button type="button" class="btn btn-sm gal-toggle-arch-btn" data-id="${p.id}" data-arch="1">${L('Arsipkan', 'Archive')}</button>
+                      <button type="button" class="btn btn-danger btn-sm gal-del-btn" data-id="${p.id}">${L('Hapus', 'Delete')}</button>
+                    </div>
+                  </div>
+                `
+                    )
+                    .join('')
+            }
+          </div>
+
+          <div id="gal-edit-inline-host"></div>
+
+          ${
+            archivedPhotos.length > 0
+              ? `
+            <hr style="border:none;border-top:1px solid var(--border);margin:20px 0;">
+            <h3 style="margin:0 0 10px;">${L('Arsip Foto (Disembunyikan dari Galeri Publik)', 'Archived Photos (Hidden from Public)')} (${archivedPhotos.length})</h3>
+            <div class="collective-control-list">
+              ${archivedPhotos
+                .map(
+                  (p) => `
+                <div class="collective-control-row is-unpinned">
+                  <div class="collective-row-left">
+                    <img src="${esc(p.image_path)}" alt="" class="gallery-cms-thumb">
+                    <div style="min-width:0;">
+                      <strong style="display:block;font-size:0.86rem;">${esc(p.caption || L('(Tanpa caption)', '(No caption)'))}</strong>
+                      <small style="color:var(--text-muted);font-family:var(--font-mono);">${esc(p.event_date || '-')}</small>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-sm btn-primary gal-toggle-arch-btn" data-id="${p.id}" data-arch="0" ${quotaFull ? 'disabled title="Kuota 10 foto aktif sudah penuh"' : ''}>${L('Tampilkan', 'Restore')}</button>
+                    <button type="button" class="btn btn-danger btn-sm gal-del-btn" data-id="${p.id}">${L('Hapus', 'Delete')}</button>
+                  </div>
+                </div>
+              `
+                )
+                .join('')}
+            </div>
+          `
+              : ''
+          }
+        </div>
+      </div>
+    `;
+
+    document.getElementById('gallery-collective-select')?.addEventListener('change', (e) => {
+      state.galleryAdminId = e.currentTarget.value;
+      renderGalleryCmsTab(host);
+    });
+
+    const galFileInp = document.getElementById('gal-photo-file');
+    const galPrevEl = document.getElementById('gal-photo-preview');
+    let galPreviewUrl = '';
+    let readyGalFile = null;
+    let galCompressPromise = null;
+    let galSeq = 0;
+
+    galFileInp?.addEventListener('change', () => {
+      if (galPreviewUrl) {
+        URL.revokeObjectURL(galPreviewUrl);
+        galPreviewUrl = '';
+      }
+      readyGalFile = null;
+      galCompressPromise = null;
+      const f = galFileInp.files?.[0];
+      if (!f) {
+        galPrevEl.innerHTML = '';
+        return;
+      }
+      const seq = ++galSeq;
+      galPrevEl.innerHTML = `<small style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.75rem;">⏳ ${L('Mengompres foto kegiatan di browser...', 'Auto-compressing photo in browser...')}</small>`;
+      galCompressPromise = compressGalleryPhoto(f)
+        .then((res) => {
+          if (seq !== galSeq) return null;
+          readyGalFile = res.file;
+          galPreviewUrl = URL.createObjectURL(res.file);
+          galPrevEl.innerHTML = `
+            <div style="display:flex;align-items:center;gap:10px;padding:8px;border:1.5px solid var(--border);background:var(--surface);">
+              <img src="${galPreviewUrl}" alt="Pratinjau Foto" style="width:68px;height:52px;object-fit:cover;border:1px solid var(--border);flex-shrink:0;">
+              <div style="font-size:0.78rem;line-height:1.4;">
+                <strong style="display:block;">${esc(res.file.name)} (${res.format})</strong>
+                <span style="color:var(--accent);font-family:var(--font-mono);font-weight:700;">
+                  ✓ ${formatBytes(res.originalSize)} → ${formatBytes(res.compressedSize)}${res.savedPct > 0 ? ` (-${res.savedPct}%)` : ''}
+                </span>
+                <span style="color:var(--text-muted);font-family:var(--font-mono);"> • ${res.width}×${res.height}px</span>
+              </div>
+            </div>
+          `;
+          return res.file;
+        })
+        .catch((err) => {
+          if (seq === galSeq) {
+            galPrevEl.innerHTML = `<div class="alert-box alert-error" style="padding:8px;font-size:0.8rem;">${esc(err.message)}</div>`;
+          }
+          return null;
+        });
+    });
+
+    document.getElementById('gallery-upload-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const btn = document.getElementById('gal-submit-btn');
+      btn.disabled = true;
+      btn.textContent = L('Mengunggah foto...', 'Uploading photo...');
+      try {
+        if (!readyGalFile && galCompressPromise) await galCompressPromise;
+        const raw = galFileInp?.files?.[0];
+        if (!readyGalFile && raw) {
+          const res = await compressGalleryPhoto(raw);
+          readyGalFile = res.file;
+        }
+        if (!readyGalFile) {
+          throw new Error(L('Pilih file foto terlebih dahulu.', 'Please choose a photo file first.'));
+        }
+        const fd = new FormData(form);
+        fd.set('galleryPhoto', readyGalFile, readyGalFile.name);
+        const res = await api.adminUploadGalleryPhoto(fd);
+        showToast(res.message);
+        if (galPreviewUrl) URL.revokeObjectURL(galPreviewUrl);
+        renderGalleryCmsTab(host);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = L('Unggah Foto Kegiatan', 'Upload Activity Photo');
+      }
+    });
+
+    const activeList = document.getElementById('gal-active-list');
+    const saveOrderBtn = document.getElementById('gal-save-order-btn');
+    const syncActiveRowStates = () => {
+      const rows = Array.from(activeList?.querySelectorAll('.gallery-cms-row') || []);
+      rows.forEach((row, idx) => {
+        const pos = row.querySelector('.gal-pos');
+        if (pos) pos.textContent = `#${idx + 1}`;
+        const up = row.querySelector('.gal-move-btn[data-dir="-1"]');
+        const down = row.querySelector('.gal-move-btn[data-dir="1"]');
+        if (up) up.disabled = idx === 0;
+        if (down) down.disabled = idx === rows.length - 1;
+      });
+      if (saveOrderBtn) saveOrderBtn.disabled = false;
+    };
+
+    activeList?.querySelectorAll('.gal-move-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dir = Number(btn.getAttribute('data-dir'));
+        const row = btn.closest('.gallery-cms-row');
+        if (!row) return;
+        if (dir < 0 && row.previousElementSibling) row.previousElementSibling.before(row);
+        else if (dir > 0 && row.nextElementSibling) row.nextElementSibling.after(row);
+        else return;
+        syncActiveRowStates();
+      });
+    });
+
+    let dragGalRow = null;
+    activeList?.querySelectorAll('.gallery-cms-row[draggable="true"]').forEach((row) => {
+      row.addEventListener('dragstart', (e) => {
+        dragGalRow = row;
+        row.style.opacity = '0.45';
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+      });
+      row.addEventListener('dragend', () => {
+        row.style.opacity = '';
+        dragGalRow = null;
+      });
+      row.addEventListener('dragover', (e) => e.preventDefault());
+      row.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (!dragGalRow || dragGalRow === row) return;
+        const rect = row.getBoundingClientRect();
+        if (e.clientY < rect.top + rect.height / 2) row.before(dragGalRow);
+        else row.after(dragGalRow);
+        syncActiveRowStates();
+      });
+    });
+
+    saveOrderBtn?.addEventListener('click', async () => {
+      const ids = Array.from(activeList?.querySelectorAll('.gallery-cms-row') || []).map((r) =>
+        Number(r.getAttribute('data-gal-id'))
+      );
+      if (ids.length === 0) return;
+      saveOrderBtn.disabled = true;
+      try {
+        const res = await api.adminReorderGallery(ids, data.admin_id);
+        showToast(res.message);
+        renderGalleryCmsTab(host);
+      } catch (err) {
+        showToast(err.message);
+        saveOrderBtn.disabled = false;
+      }
+    });
+
+    host.querySelectorAll('.gal-edit-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const photo = photos.find((x) => x.id === Number(btn.getAttribute('data-id')));
+        if (!photo) return;
+        const editHost = document.getElementById('gal-edit-inline-host');
+        editHost.innerHTML = `
+          <div class="panel-card" style="margin-top:14px;border-color:var(--accent);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <h3 style="margin:0;">${L('Edit Caption Foto', 'Edit Photo Caption')}</h3>
+              <button type="button" class="btn btn-sm" id="gal-edit-cancel">${L('Tutup', 'Close')}</button>
+            </div>
+            <form id="gal-edit-inline-form">
+              <div class="form-group">
+                <label>${L('Caption (Maks. 180 karakter)', 'Caption (Max 180 chars)')}</label>
+                <input name="caption" maxlength="180" class="text-input" value="${esc(photo.caption || '')}">
+              </div>
+              <div class="form-group">
+                <label>${L('Tanggal / Bulan Kegiatan', 'Activity Date / Month')}</label>
+                <input name="event_date" maxlength="40" class="text-input" value="${esc(photo.event_date || '')}">
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">${L('Simpan Perubahan', 'Save Changes')}</button>
+            </form>
+          </div>
+        `;
+        document.getElementById('gal-edit-cancel')?.addEventListener('click', () => (editHost.innerHTML = ''));
+        document.getElementById('gal-edit-inline-form')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          try {
+            const res = await api.adminUpdateGalleryPhoto(photo.id, {
+              caption: fd.get('caption'),
+              event_date: fd.get('event_date'),
+            });
+            showToast(res.message);
+            renderGalleryCmsTab(host);
+          } catch (err) {
+            showToast(err.message);
+          }
+        });
+      });
+    });
+
+    host.querySelectorAll('.gal-toggle-arch-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const archive = btn.getAttribute('data-arch') === '1';
+        try {
+          const res = await api.adminUpdateGalleryPhoto(btn.getAttribute('data-id'), { is_archived: archive });
+          showToast(res.message);
+          renderGalleryCmsTab(host);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    host.querySelectorAll('.gal-del-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const ok = await showConfirmDialog({
+          title: L('Hapus Foto Kegiatan', 'Delete Activity Photo'),
+          message: L('Hapus permanen foto ini dari galeri kolektif?', 'Permanently delete this photo from the collective gallery?'),
+          confirmText: L('Hapus Foto', 'Delete Photo'),
+        });
+        if (!ok) return;
+        try {
+          const res = await api.adminDeleteGalleryPhoto(btn.getAttribute('data-id'));
+          showToast(res.message);
+          renderGalleryCmsTab(host);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
   }
 
   async function init() {

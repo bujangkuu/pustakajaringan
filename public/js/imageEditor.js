@@ -455,10 +455,13 @@ export function attachImageEditors(rootEl) {
 
   inputs.forEach((input) => {
     if (input.dataset.ieBound === '1') return;
+    if (input.dataset.noEditor === '1') return;
+
+    const fieldName = input.getAttribute('name') || '';
+    if (!PRESETS[fieldName]) return;
     input.dataset.ieBound = '1';
 
-    const fieldName = input.getAttribute('name') || 'avatar';
-    const presetKey = PRESETS[fieldName] ? fieldName : 'avatar';
+    const presetKey = fieldName;
     let lastRawFile = null;
 
     const previewRow = document.createElement('div');

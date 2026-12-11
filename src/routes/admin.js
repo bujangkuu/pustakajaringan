@@ -13,8 +13,9 @@ import {
   uniqueBookSlug,
   uniqueCategorySlug,
   uniqueFilmSlug,
+  uniqueSketchSlug,
 } from '../db.js';
-import { COVERS_DIR, PDF_DIR, ROOT_DIR, CONFIG } from '../config.js';
+import { AUDIO_DIR, COVERS_DIR, GALLERY_DIR, PDF_DIR, QRIS_DIR, SKETCHES_DIR, CONFIG, resolveUploadPath } from '../config.js';
 import {
   buildOtpAuthUri,
   clearSessionCookie,
@@ -25,6 +26,7 @@ import {
   generateTotpCode,
   getSession,
   hashPassword,
+  isAuthEnabled,
   requireAdmin,
   requireMaster,
   setSessionCookie,
@@ -37,11 +39,14 @@ import {
   accountInputSchema,
   bookInputSchema,
   categoryInputSchema,
+  collectivePhotoSchema,
+  donationInputSchema,
   filmInputSchema,
   formatZodError,
   loginSchema,
   parseOfficialYouTubeUrl,
   sanitizePlainText,
+  sketchInputSchema,
   validateFileMagicBytes,
 } from '../security.js';
 
@@ -100,6 +105,9 @@ const authLimiter = rateLimit({
   max: Number(process.env.AUTH_RATE_LIMIT_MAX || 10),
   standardHeaders: true,
   legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  skip: (req) =>
+    CONFIG.NODE_ENV !== 'production' && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip),
   message: { error: 'Terlalu banyak percobaan login. Silakan coba lagi dalam 15 menit.' },
 });
 
@@ -114,27 +122,36 @@ const uploadLimiter = rateLimit({
 const storage = multer.diskStorage({
   destination: (_req, file, cb) => {
     if (['cover', 'poster', 'avatar', 'logo'].includes(file.fieldname)) cb(null, COVERS_DIR);
+    else if (file.fieldname === 'sketchImage') cb(null, SKETCHES_DIR);
+    else if (file.fieldname === 'audioFile') cb(null, AUDIO_DIR);
+    else if (file.fieldname === 'qrisImage') cb(null, QRIS_DIR);
+    else if (file.fieldname === 'galleryPhoto') cb(null, GALLERY_DIR);
     else cb(null, PDF_DIR);
   },
   filename: (_req, file, cb) => {
     const rawExt = path.extname(file.originalname || '').toLowerCase();
-    const isImageField = ['cover', 'poster', 'avatar', 'logo'].includes(file.fieldname);
-    const allowedExt = isImageField
-      ? ['.jpg', '.jpeg', '.png', '.webp'].includes(rawExt)
+    const isImageField = ['cover', 'poster', 'avatar', 'logo', 'qrisImage', 'galleryPhoto'].includes(file.fieldname);
+    let allowedExt = '.pdf';
+    if (file.fieldname === 'sketchImage') {
+      allowedExt = '.jpg';
+    } else if (file.fieldname === 'audioFile') {
+      allowedExt = ['.mp3', '.ogg', '.wav', '.m4a'].includes(rawExt) ? rawExt : '.mp3';
+    } else if (isImageField) {
+      allowedExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(rawExt)
         ? rawExt === '.jpeg'
           ? '.jpg'
           : rawExt
-        : '.jpg'
-      : ['.pdf', '.epub'].includes(rawExt)
-      ? rawExt
-      : '.pdf';
+        : '.jpg';
+    } else {
+      allowedExt = ['.pdf', '.epub'].includes(rawExt) ? rawExt : '.pdf';
+    }
     // Randomized UUID filename prevents Path Traversal and predictable file execution
     cb(null, `${crypto.randomUUID()}${allowedExt}`);
   },
 });
 
 function createUploadMiddleware() {
-  const maxMb = Math.max(1, Math.min(250, Number(getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB)))));
+  const maxMb = Math.max(25, Math.min(250, Number(getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB)))));
   return multer({
     storage,
     limits: { fileSize: maxMb * 1024 * 1024 },
@@ -146,7 +163,21 @@ function createUploadMiddleware() {
         }
         return cb(new Error('Format buku harus PDF atau EPUB.'));
       }
-      if (['cover', 'poster', 'avatar', 'logo'].includes(file.fieldname)) {
+      if (file.fieldname === 'sketchImage') {
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        if (ext === '.jpg' || ext === '.jpeg' || file.mimetype === 'image/jpeg') {
+          return cb(null, true);
+        }
+        return cb(new Error('Sketsa Mewarnai harus berformat gambar JPG/JPEG.'));
+      }
+      if (file.fieldname === 'audioFile') {
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        if (['.mp3', '.ogg', '.wav', '.m4a'].includes(ext) || /^audio\//i.test(file.mimetype || '')) {
+          return cb(null, true);
+        }
+        return cb(new Error('Format musik harus MP3, OGG, WAV, atau M4A.'));
+      }
+      if (['cover', 'poster', 'avatar', 'logo', 'qrisImage', 'galleryPhoto'].includes(file.fieldname)) {
         if (/^image\/(jpeg|png|webp)$/.test(file.mimetype)) {
           return cb(null, true);
         }
@@ -160,6 +191,10 @@ function createUploadMiddleware() {
     { name: 'poster', maxCount: 1 },
     { name: 'avatar', maxCount: 1 },
     { name: 'logo', maxCount: 1 },
+    { name: 'sketchImage', maxCount: 1 },
+    { name: 'qrisImage', maxCount: 1 },
+    { name: 'galleryPhoto', maxCount: 1 },
+    { name: 'audioFile', maxCount: 1 },
   ]);
 }
 
@@ -187,11 +222,24 @@ function handleUpload(req, res, next) {
         return res.status(400).json({ error: err.message || 'Gagal mengunggah berkas.' });
       }
 
-      // Magic Bytes signature & strict size validation (50 MB PDF/EPUB, 5 MB JPG/PNG/WebP)
+      // Magic Bytes signature & strict size validation
       if (req.files) {
+        const settingMaxBytes = Math.max(1, Number(getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB)))) * 1024 * 1024;
         for (const [field, list] of Object.entries(req.files)) {
-          const kind = field === 'bookFile' ? 'book' : 'image';
+          const kind =
+            field === 'bookFile'
+              ? 'book'
+              : field === 'sketchImage'
+              ? 'jpg'
+              : field === 'audioFile'
+              ? 'audio'
+              : 'image';
           for (const f of list || []) {
+            if (field === 'bookFile' && f.size > settingMaxBytes) {
+              cleanupReqFiles(req.files);
+              const maxMb = getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB));
+              return res.status(400).json({ error: `Ukuran berkas melebihi batas maksimal ${maxMb} MB.` });
+            }
             const check = validateFileMagicBytes(f.path, kind);
             if (!check.ok) {
               cleanupReqFiles(req.files);
@@ -206,10 +254,10 @@ function handleUpload(req, res, next) {
 }
 
 function removeUploadedFile(relPath) {
-  if (!relPath || !String(relPath).startsWith('/uploads/')) return;
+  const full = resolveUploadPath(relPath);
+  if (!full) return;
   try {
-    const full = path.resolve(ROOT_DIR, relPath.replace(/^\/+/, ''));
-    if (full.startsWith(path.resolve(ROOT_DIR, 'uploads')) && fs.existsSync(full)) {
+    if (fs.existsSync(full)) {
       fs.unlinkSync(full);
     }
   } catch {}
@@ -220,17 +268,23 @@ function removeUploadedFile(relPath) {
 // ==========================================
 
 router.get('/me', (req, res) => {
+  const authEnabled = isAuthEnabled();
   const token = req.cookies?.[CONFIG.COOKIE_NAME];
   const session = getSession(token);
   if (!session) {
-    return res.json({ authenticated: false, pending2fa: false });
+    return res.json({ authenticated: false, pending2fa: false, auth_enabled: authEnabled });
   }
   if (session.pending_2fa) {
-    return res.json({ authenticated: false, pending2fa: true, email: session.email });
+    if (!authEnabled) {
+      db.prepare('UPDATE sessions SET pending_2fa = 0 WHERE token = ?').run(token);
+    } else {
+      return res.json({ authenticated: false, pending2fa: true, email: session.email, auth_enabled: authEnabled });
+    }
   }
   res.json({
     authenticated: true,
     pending2fa: false,
+    auth_enabled: authEnabled,
     admin: {
       id: session.admin_id,
       email: session.email,
@@ -263,7 +317,7 @@ router.post('/login', authLimiter, (req, res) => {
     return res.status(403).json({ error: 'Akun ini sedang dinonaktifkan oleh Master Admin.' });
   }
 
-  const needs2fa = Boolean(admin.totp_enabled && admin.totp_secret);
+  const needs2fa = isAuthEnabled() && Boolean(admin.totp_enabled && admin.totp_secret);
   const { token } = createSession(admin.id, needs2fa);
   setSessionCookie(res, token);
 
@@ -537,6 +591,13 @@ router.get('/dashboard', requireAdmin, (req, res) => {
 
   const totalCategories = db.prepare('SELECT COUNT(*) AS cnt FROM categories').get().cnt;
   const totalAdmins = db.prepare('SELECT COUNT(*) AS cnt FROM admins').get().cnt;
+  const sketchStats = db.prepare(`
+    SELECT
+      COUNT(*) AS total_sketches,
+      SUM(CASE WHEN status = 'publik' THEN 1 ELSE 0 END) AS publik_sketches
+    FROM sketches
+    ${ownerWhere}
+  `).get(...ownerParams);
 
   const topBooks = db.prepare(`
     SELECT id, slug, title, author, views, readers, downloads, shares, status, uploaded_by
@@ -558,6 +619,7 @@ router.get('/dashboard', requireAdmin, (req, res) => {
     stats: {
       ...bookStats,
       ...filmStats,
+      ...sketchStats,
       total_categories: totalCategories,
       total_admins: totalAdmins,
     },
@@ -565,7 +627,32 @@ router.get('/dashboard', requireAdmin, (req, res) => {
     topFilms,
     settings: {
       max_upload_mb: Number(getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB))),
+      auth_enabled: isAuthEnabled(),
+      music_enabled: getSetting('music_enabled', '1') !== '0',
     },
+  });
+});
+
+router.put('/settings/auth', requireAdmin, requireMaster, (req, res) => {
+  const enabled = req.body?.auth_enabled === true || req.body?.auth_enabled === '1' || req.body?.auth_enabled === 1;
+  setSetting('auth_enabled', enabled ? '1' : '0');
+  if (!enabled) {
+    db.prepare('UPDATE sessions SET pending_2fa = 0 WHERE pending_2fa = 1').run();
+  }
+  logAudit(
+    req.admin,
+    'update',
+    'settings',
+    null,
+    'Verifikasi 2FA Global CMS',
+    enabled ? 'Mengaktifkan kembali kewajiban verifikasi 2FA (TOTP)' : 'Menonaktifkan sementara kewajiban verifikasi 2FA (TOTP)'
+  );
+  res.json({
+    ok: true,
+    auth_enabled: enabled,
+    message: enabled
+      ? 'Verifikasi 2FA (Authenticator) saat login sekarang AKTIF kembali.'
+      : 'Verifikasi 2FA (Authenticator) sementara DINONAKTIFKAN. Login email & password tetap aktif.',
   });
 });
 
@@ -1050,6 +1137,16 @@ router.put('/books/:id', requireAdmin, handleUpload, async (req, res) => {
     }
 
     let coverPath = existing.cover_path;
+    const resetToDefault = req.body?.cover_action === 'reset_default' || req.body?.remove_cover === '1';
+    if (!coverFile && resetToDefault) {
+      removeUploadedFile(existing.cover_path);
+      let categoryName = 'Arsip';
+      if (categoryId) {
+        const cat = db.prepare('SELECT name FROM categories WHERE id = ?').get(categoryId);
+        if (cat) categoryName = cat.name;
+      }
+      coverPath = saveGeneratedCover(COVERS_DIR, slug, { title, author, category: categoryName, year });
+    }
     if (coverFile) {
       coverPath = `/uploads/covers/${coverFile.filename}`;
       removeUploadedFile(existing.cover_path);
@@ -1554,12 +1651,13 @@ router.post('/categories', requireAdmin, requireMaster, (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: formatZodError(parsed.error) });
   const name = sanitizePlainText(parsed.data.name, 50);
   const nameEn = sanitizePlainText(parsed.data.name_en || name, 50);
-  const type = parsed.data.type === 'film' ? 'film' : 'book';
+  const type = ['film', 'sketch', 'book'].includes(parsed.data.type) ? parsed.data.type : 'book';
   const description = sanitizePlainText(parsed.data.description || '', 400);
   const descriptionEn = sanitizePlainText(parsed.data.description_en || description, 400);
 
   if (!name) return res.status(400).json({ error: 'Nama kategori wajib diisi.' });
-  const slug = uniqueCategorySlug(type === 'film' ? `${name} film` : name);
+  const slugBase = type === 'film' ? `${name} film` : type === 'sketch' ? `${name} sketch` : name;
+  const slug = uniqueCategorySlug(slugBase);
   const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM categories WHERE type = ?').get(type).m;
 
   const resInsert = db
@@ -1590,13 +1688,21 @@ router.put('/categories/:id', requireAdmin, requireMaster, (req, res) => {
   const existing = db.prepare('SELECT * FROM categories WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Kategori tidak ditemukan.' });
 
-  const name = String(req.body?.name || existing.name).trim();
-  const nameEn = String(req.body?.name_en || existing.name_en || name).trim();
-  const type = req.body?.type === 'film' ? 'film' : req.body?.type === 'book' ? 'book' : existing.type;
-  const description = req.body?.description !== undefined ? String(req.body.description).trim() : existing.description;
-  const descriptionEn =
-    req.body?.description_en !== undefined ? String(req.body.description_en).trim() : existing.description_en;
-  const slug = name !== existing.name ? uniqueCategorySlug(type === 'film' ? `${name} film` : name, id) : existing.slug;
+  const requestedType = ['film', 'sketch', 'book'].includes(req.body?.type) ? req.body.type : existing.type;
+
+  const name = sanitizePlainText(req.body?.name || existing.name, 50);
+  const nameEn = sanitizePlainText(req.body?.name_en || existing.name_en || name, 50);
+  const type = requestedType;
+  const description = sanitizePlainText(
+    req.body?.description !== undefined ? req.body.description : existing.description,
+    400
+  );
+  const descriptionEn = sanitizePlainText(
+    req.body?.description_en !== undefined ? req.body.description_en : existing.description_en,
+    400
+  );
+  const slugBase = type === 'film' ? `${name} film` : type === 'sketch' ? `${name} sketch` : name;
+  const slug = name !== existing.name ? uniqueCategorySlug(slugBase, id) : existing.slug;
 
   db.prepare(`
     UPDATE categories SET slug = ?, name = ?, name_en = ?, type = ?, description = ?, description_en = ?
@@ -1616,6 +1722,225 @@ router.delete('/categories/:id', requireAdmin, requireMaster, (req, res) => {
   db.prepare('DELETE FROM categories WHERE id = ?').run(id);
   logAudit(req.admin, 'delete', 'category', id, existing.name, `Hapus kategori ${existing.type}`);
   res.json({ ok: true });
+});
+
+// ==========================================
+// SKETSA MEWARNAI (COLORING SKETCHES JPG) MANAGEMENT
+// ==========================================
+
+router.get('/sketches', requireAdmin, (req, res) => {
+  const isMaster = req.admin.role === 'master';
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const status = String(req.query.status || '').trim();
+  const conditions = [];
+  const params = [];
+
+  if (!isMaster) {
+    conditions.push('s.created_by = ?');
+    params.push(req.admin.id);
+  }
+  if (['draft', 'publik', 'tersembunyi'].includes(status)) {
+    conditions.push('s.status = ?');
+    params.push(status);
+  }
+  if (q) {
+    conditions.push('(LOWER(s.title) LIKE ? OR LOWER(s.artist) LIKE ? OR LOWER(COALESCE(c.name, \'\')) LIKE ? OR LOWER(s.uploaded_by) LIKE ?)');
+    const like = `%${q}%`;
+    params.push(like, like, like, like);
+  }
+
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const sketches = db.prepare(`
+    SELECT s.*, c.name AS category_name, c.slug AS category_slug
+    FROM sketches s
+    LEFT JOIN categories c ON c.id = s.category_id
+    ${where}
+    ORDER BY s.created_at DESC, s.id DESC
+  `).all(...params);
+
+  res.json({ sketches });
+});
+
+router.post('/sketches', requireAdmin, handleUpload, (req, res) => {
+  const imgFile = req.files?.sketchImage?.[0];
+  try {
+    const parsed = sketchInputSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      if (imgFile && fs.existsSync(imgFile.path)) fs.unlinkSync(imgFile.path);
+      return res.status(400).json({ error: formatZodError(parsed.error) });
+    }
+    if (!imgFile) {
+      return res.status(400).json({ error: 'Gambar sketsa berformat JPG wajib diunggah.' });
+    }
+
+    const title = sanitizePlainText(parsed.data.title, 140);
+    const artist = sanitizePlainText(parsed.data.artist || req.admin.name, 100);
+    const description = sanitizePlainText(parsed.data.description || '', 2000);
+    const categoryId = req.body?.category_id ? Number(req.body.category_id) : null;
+    const status = ['draft', 'publik', 'tersembunyi'].includes(parsed.data.status) ? parsed.data.status : 'publik';
+    const slug = uniqueSketchSlug(title);
+    const imagePath = `/uploads/sketches/${imgFile.filename}`;
+
+    const result = db.prepare(`
+      INSERT INTO sketches (slug, title, artist, category_id, image_path, description, status, uploaded_by, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(slug, title, artist, categoryId || null, imagePath, description, status, req.admin.name, req.admin.id);
+
+    const newId = Number(result.lastInsertRowid);
+    logAudit(req.admin, 'create', 'sketch', newId, title, `Unggah sketsa mewarnai (${status})`);
+    const created = db.prepare('SELECT s.*, c.name AS category_name FROM sketches s LEFT JOIN categories c ON c.id = s.category_id WHERE s.id = ?').get(newId);
+    res.status(201).json({ sketch: created, message: 'Sketsa mewarnai JPG berhasil diunggah.' });
+  } catch (err) {
+    if (imgFile && fs.existsSync(imgFile.path)) fs.unlinkSync(imgFile.path);
+    res.status(500).json({ error: `Gagal mengunggah sketsa: ${err.message}` });
+  }
+});
+
+router.put('/sketches/:id', requireAdmin, handleUpload, (req, res) => {
+  const id = Number(req.params.id);
+  const imgFile = req.files?.sketchImage?.[0];
+  const existing = db.prepare('SELECT * FROM sketches WHERE id = ?').get(id);
+  if (!existing) {
+    if (imgFile && fs.existsSync(imgFile.path)) fs.unlinkSync(imgFile.path);
+    return res.status(404).json({ error: 'Sketsa tidak ditemukan.' });
+  }
+  if (req.admin.role !== 'master' && existing.created_by !== req.admin.id) {
+    if (imgFile && fs.existsSync(imgFile.path)) fs.unlinkSync(imgFile.path);
+    return res.status(403).json({ error: 'Akses ditolak. Akun Child hanya dapat mengedit sketsa milik sendiri.' });
+  }
+
+  const title = sanitizePlainText(req.body?.title || existing.title, 140) || existing.title;
+  const artist = sanitizePlainText(req.body?.artist !== undefined ? req.body.artist : existing.artist, 100);
+  const description = sanitizePlainText(req.body?.description !== undefined ? req.body.description : existing.description, 2000);
+  const categoryId = req.body?.category_id !== undefined ? (req.body.category_id ? Number(req.body.category_id) : null) : existing.category_id;
+  const status = ['draft', 'publik', 'tersembunyi'].includes(req.body?.status) ? req.body.status : existing.status;
+  const slug = title !== existing.title ? uniqueSketchSlug(title, id) : existing.slug;
+  let imagePath = existing.image_path;
+  if (imgFile) {
+    imagePath = `/uploads/sketches/${imgFile.filename}`;
+    removeUploadedFile(existing.image_path);
+  }
+
+  db.prepare(`
+    UPDATE sketches SET slug = ?, title = ?, artist = ?, category_id = ?, image_path = ?, description = ?, status = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(slug, title, artist, categoryId, imagePath, description, status, id);
+
+  logAudit(req.admin, 'update', 'sketch', id, title, `Edit sketsa (${status})`);
+  const updated = db.prepare('SELECT s.*, c.name AS category_name FROM sketches s LEFT JOIN categories c ON c.id = s.category_id WHERE s.id = ?').get(id);
+  res.json({ sketch: updated, message: 'Perubahan sketsa berhasil disimpan.' });
+});
+
+router.patch('/sketches/:id/status', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const status = String(req.body?.status || '');
+  if (!['draft', 'publik', 'tersembunyi'].includes(status)) {
+    return res.status(400).json({ error: 'Status publikasi tidak valid.' });
+  }
+  const existing = db.prepare('SELECT id, title, status, created_by FROM sketches WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Sketsa tidak ditemukan.' });
+  if (req.admin.role !== 'master' && existing.created_by !== req.admin.id) {
+    return res.status(403).json({ error: 'Akses ditolak.' });
+  }
+  db.prepare("UPDATE sketches SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, id);
+  logAudit(req.admin, 'status', 'sketch', id, existing.title, `${existing.status} → ${status}`);
+  res.json({ ok: true, id, status });
+});
+
+router.delete('/sketches/:id', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, title, image_path, created_by FROM sketches WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Sketsa tidak ditemukan.' });
+  if (req.admin.role !== 'master' && existing.created_by !== req.admin.id) {
+    return res.status(403).json({ error: 'Akses ditolak.' });
+  }
+  db.prepare('DELETE FROM sketches WHERE id = ?').run(id);
+  removeUploadedFile(existing.image_path);
+  logAudit(req.admin, 'delete', 'sketch', id, existing.title, 'Menghapus sketsa mewarnai');
+  res.json({ ok: true, id });
+});
+
+// ==========================================
+// COLLECTIVE DISPLAY CONTROL (CHILD & MASTER OWN DETAIL PAGE ORDER)
+// ==========================================
+
+router.get('/collective-control', requireAdmin, (req, res) => {
+  const row = db.prepare('SELECT id, name, featured_order_json FROM admins WHERE id = ?').get(req.admin.id);
+  if (!row) return res.status(404).json({ error: 'Akun tidak ditemukan.' });
+
+  let featuredOrder = [];
+  try {
+    const parsed = JSON.parse(row.featured_order_json || '[]');
+    if (Array.isArray(parsed)) featuredOrder = parsed;
+  } catch {}
+
+  const books = db.prepare(`
+    SELECT id, slug, title, author AS sub, cover_path AS thumb, status, views, created_at
+    FROM books
+    WHERE status = 'publik' AND (created_by = ? OR LOWER(uploaded_by) = LOWER(?))
+    ORDER BY created_at DESC, id DESC
+  `).all(req.admin.id, req.admin.name);
+
+  const films = db.prepare(`
+    SELECT id, slug, title, director AS sub, poster_path AS thumb, youtube_id, status, views, created_at
+    FROM films
+    WHERE status = 'publik' AND (created_by = ? OR LOWER(uploaded_by) = LOWER(?))
+    ORDER BY created_at DESC, id DESC
+  `).all(req.admin.id, req.admin.name);
+
+  const sketches = db.prepare(`
+    SELECT id, slug, title, artist AS sub, image_path AS thumb, status, views, created_at
+    FROM sketches
+    WHERE status = 'publik' AND (created_by = ? OR LOWER(uploaded_by) = LOWER(?))
+    ORDER BY created_at DESC, id DESC
+  `).all(req.admin.id, req.admin.name);
+
+  res.json({
+    collective_name: row.name,
+    featured_order: featuredOrder,
+    books,
+    films,
+    sketches,
+  });
+});
+
+router.put('/collective-control', requireAdmin, (req, res) => {
+  const incoming = Array.isArray(req.body?.featured_order) ? req.body.featured_order : [];
+  const validTypes = new Set(['book', 'film', 'sketch']);
+  const seen = new Set();
+  const sanitized = [];
+
+  for (const item of incoming) {
+    const type = String(item?.type || '');
+    const id = Number(item?.id);
+    if (!validTypes.has(type) || Number.isNaN(id) || id <= 0) continue;
+    const key = `${type}:${id}`;
+    if (seen.has(key)) continue;
+
+    const tbl = type === 'book' ? 'books' : type === 'film' ? 'films' : 'sketches';
+    const owns = db
+      .prepare(`SELECT id FROM ${tbl} WHERE id = ? AND (created_by = ? OR LOWER(uploaded_by) = LOWER(?))`)
+      .get(id, req.admin.id, req.admin.name);
+    if (owns) {
+      seen.add(key);
+      sanitized.push({ type, id });
+    }
+  }
+
+  db.prepare('UPDATE admins SET featured_order_json = ? WHERE id = ?').run(JSON.stringify(sanitized), req.admin.id);
+  logAudit(
+    req.admin,
+    'update',
+    'collective_control',
+    req.admin.id,
+    req.admin.name,
+    `Mengatur urutan tampilan unggulan kolektif (${sanitized.length} item)`
+  );
+  res.json({
+    ok: true,
+    featured_order: sanitized,
+    message: 'Urutan tampilan halaman detail kolektif berhasil disimpan.',
+  });
 });
 
 // ==========================================
@@ -1709,6 +2034,8 @@ router.put('/accounts/:id', requireAdmin, requireMaster, handleUpload, (req, res
   const instagramUrl = igCheck.url;
   const threadsUrl = thCheck.url;
 
+  const remove2fa = req.body?.remove_2fa === '1';
+
   if (newPassword) {
     db.prepare('UPDATE admins SET name = ?, email = ?, role = ?, avatar_path = ?, bio = ?, instagram_url = ?, threads_url = ?, password_hash = ? WHERE id = ?')
       .run(name, email, role, avatarPath, bio, instagramUrl, threadsUrl, hashPassword(newPassword), id);
@@ -1717,12 +2044,24 @@ router.put('/accounts/:id', requireAdmin, requireMaster, handleUpload, (req, res
       .run(name, email, role, avatarPath, bio, instagramUrl, threadsUrl, id);
   }
 
+  if (remove2fa) {
+    db.prepare('UPDATE admins SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(id);
+    db.prepare('UPDATE sessions SET pending_2fa = 0 WHERE admin_id = ? AND pending_2fa = 1').run(id);
+  }
+
   if (name !== existing.name) {
     db.prepare('UPDATE books SET uploaded_by = ? WHERE created_by = ?').run(name, id);
     db.prepare('UPDATE films SET uploaded_by = ? WHERE created_by = ?').run(name, id);
   }
 
-  logAudit(req.admin, 'update', 'admin', id, `${name} (${email})`, `Edit akun (${role}${newPassword ? ', ganti password' : ''})`);
+  logAudit(
+    req.admin,
+    'update',
+    'admin',
+    id,
+    `${name} (${email})`,
+    `Edit akun (${role}${newPassword ? ', ganti password' : ''}${remove2fa ? ', nonaktifkan 2FA' : ''})`
+  );
   const updated = db
     .prepare('SELECT id, email, name, role, is_active, avatar_path, bio, instagram_url, threads_url, totp_enabled, created_at FROM admins WHERE id = ?')
     .get(id);
@@ -1807,6 +2146,17 @@ router.post('/accounts/:id/reset-password', requireAdmin, requireMaster, (req, r
   res.json({ ok: true, message: `Password untuk ${existing.name} berhasil direset.` });
 });
 
+router.post('/accounts/:id/reset-2fa', requireAdmin, requireMaster, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, name, email FROM admins WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Akun admin tidak ditemukan.' });
+
+  db.prepare('UPDATE admins SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(id);
+  db.prepare('UPDATE sessions SET pending_2fa = 0 WHERE admin_id = ? AND pending_2fa = 1').run(id);
+  logAudit(req.admin, 'update', 'admin', id, `${existing.name} (${existing.email})`, 'Reset 2FA (TOTP) akun oleh Master');
+  res.json({ ok: true, message: `2FA (Authenticator) untuk akun "${existing.name}" berhasil direset.` });
+});
+
 router.delete('/accounts/:id', requireAdmin, requireMaster, (req, res) => {
   const id = Number(req.params.id);
   if (id === req.admin.id) {
@@ -1819,6 +2169,407 @@ router.delete('/accounts/:id', requireAdmin, requireMaster, (req, res) => {
   db.prepare('DELETE FROM admins WHERE id = ?').run(id);
   logAudit(req.admin, 'delete', 'admin', id, `${existing.name} (${existing.email})`, 'Hapus akun admin (konten tetap dipertahankan)');
   res.json({ ok: true });
+});
+
+// ==========================================
+// DONATE / QRIS & DONATIONS CRUD (EXCLUSIVE MASTER ONLY — 403 FOR CHILD)
+// ==========================================
+
+router.get('/donations', requireAdmin, requireMaster, (_req, res) => {
+  const donations = db.prepare('SELECT * FROM donations ORDER BY donation_date DESC, id DESC').all();
+  const totalAmount = donations.reduce((sum, d) => sum + Number(d.amount || 0), 0);
+  res.json({
+    title: getSetting('donate_title', 'Dukung Pustaka Jaringan'),
+    title_en: getSetting('donate_title_en', 'Support Pustaka Jaringan'),
+    description: getSetting(
+      'donate_desc',
+      'Donasi kolektif digunakan secara transparan untuk biaya server, digitalisasi arsip perpustakaan jalanan, dan pengadaan bahan bacaan terbuka.'
+    ),
+    description_en: getSetting(
+      'donate_desc_en',
+      'Collective donations transparently fund server infrastructure, street library digitization, and open-access reading materials.'
+    ),
+    qris_image: getSetting('donate_qris_image', ''),
+    qris_note: getSetting(
+      'donate_qris_note',
+      'Pindai kode QRIS di atas melalui aplikasi e-wallet atau mobile banking pilihan Anda.'
+    ),
+    qris_note_en: getSetting(
+      'donate_qris_note_en',
+      'Scan the QRIS code above using any Indonesian mobile banking or e-wallet app, or download the QRIS image.'
+    ),
+    total_amount: totalAmount,
+    donations,
+  });
+});
+
+router.put('/donate-settings', requireAdmin, requireMaster, handleUpload, (req, res) => {
+  const qrisFile = req.files?.qrisImage?.[0];
+  let qrisPath = getSetting('donate_qris_image', '');
+
+  if (req.body?.remove_qris === '1') {
+    removeUploadedFile(qrisPath);
+    qrisPath = '';
+  }
+  if (qrisFile) {
+    removeUploadedFile(qrisPath);
+    qrisPath = `/uploads/qris/${qrisFile.filename}`;
+  }
+
+  const title = sanitizePlainText(req.body?.donate_title ?? getSetting('donate_title', 'Dukung Pustaka Jaringan'), 120);
+  const titleEn = sanitizePlainText(req.body?.donate_title_en ?? getSetting('donate_title_en', 'Support Pustaka Jaringan'), 120);
+  const desc = sanitizePlainText(req.body?.donate_desc ?? getSetting('donate_desc', ''), 1200);
+  const descEn = sanitizePlainText(req.body?.donate_desc_en ?? getSetting('donate_desc_en', ''), 1200);
+  const qrisNote = sanitizePlainText(req.body?.donate_qris_note ?? getSetting('donate_qris_note', ''), 300);
+  const qrisNoteEn = sanitizePlainText(req.body?.donate_qris_note_en ?? getSetting('donate_qris_note_en', ''), 300);
+
+  setSetting('donate_qris_image', qrisPath);
+  setSetting('donate_title', title || 'Dukung Pustaka Jaringan');
+  setSetting('donate_title_en', titleEn || 'Support Pustaka Jaringan');
+  setSetting('donate_desc', desc);
+  setSetting('donate_desc_en', descEn);
+  setSetting('donate_qris_note', qrisNote);
+  setSetting('donate_qris_note_en', qrisNoteEn);
+
+  logAudit(req.admin, 'update', 'donate', null, 'Pengaturan Donasi & QRIS', 'Memperbarui gambar QRIS / keterangan donasi');
+  res.json({ ok: true, qris_image: qrisPath, message: 'Pengaturan Donasi & QRIS berhasil disimpan.' });
+});
+
+router.post('/donations', requireAdmin, requireMaster, (req, res) => {
+  const parsed = donationInputSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: formatZodError(parsed.error) });
+
+  const donorName = sanitizePlainText(parsed.data.donor_name, 120);
+  const amount = Math.round(Number(parsed.data.amount));
+  const donationDate = sanitizePlainText(parsed.data.donation_date || new Date().toISOString().slice(0, 10), 30);
+  const note = sanitizePlainText(parsed.data.note || '', 300);
+
+  const r = db
+    .prepare('INSERT INTO donations (donor_name, amount, donation_date, note) VALUES (?, ?, ?, ?)')
+    .run(donorName, amount, donationDate, note);
+  const id = Number(r.lastInsertRowid);
+  logAudit(req.admin, 'create', 'donation', id, donorName, `Tambah rincian donasi Rp ${amount.toLocaleString('id-ID')}`);
+  const donation = db.prepare('SELECT * FROM donations WHERE id = ?').get(id);
+  res.status(201).json({ donation, message: 'Rincian donasi berhasil ditambahkan.' });
+});
+
+router.put('/donations/:id', requireAdmin, requireMaster, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM donations WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Data donasi tidak ditemukan.' });
+
+  const parsed = donationInputSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: formatZodError(parsed.error) });
+
+  const donorName = sanitizePlainText(parsed.data.donor_name, 120);
+  const amount = Math.round(Number(parsed.data.amount));
+  const donationDate = sanitizePlainText(parsed.data.donation_date || existing.donation_date, 30);
+  const note = sanitizePlainText(parsed.data.note !== undefined ? parsed.data.note : existing.note, 300);
+
+  db.prepare(`UPDATE donations SET donor_name = ?, amount = ?, donation_date = ?, note = ?, updated_at = datetime('now') WHERE id = ?`)
+    .run(donorName, amount, donationDate, note, id);
+  logAudit(req.admin, 'update', 'donation', id, donorName, `Edit rincian donasi Rp ${amount.toLocaleString('id-ID')}`);
+  const donation = db.prepare('SELECT * FROM donations WHERE id = ?').get(id);
+  res.json({ donation, message: 'Rincian donasi berhasil diperbarui.' });
+});
+
+router.delete('/donations/:id', requireAdmin, requireMaster, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, donor_name, amount FROM donations WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Data donasi tidak ditemukan.' });
+  db.prepare('DELETE FROM donations WHERE id = ?').run(id);
+  logAudit(req.admin, 'delete', 'donation', id, existing.donor_name, `Hapus rincian donasi Rp ${Number(existing.amount).toLocaleString('id-ID')}`);
+  res.json({ ok: true });
+});
+
+// ==========================================
+// BACKGROUND MUSIC MANAGEMENT (EXCLUSIVE MASTER ONLY — 403 FOR CHILD)
+// ==========================================
+
+router.get('/music', requireAdmin, requireMaster, (_req, res) => {
+  const enabled = getSetting('music_enabled', '1') !== '0';
+  const autoplay = getSetting('music_autoplay', '0') === '1';
+  const rawMode = getSetting('music_play_mode', 'shuffle');
+  const play_mode = ['shuffle', 'sequential', 'single'].includes(rawMode) ? rawMode : 'shuffle';
+  const tracks = db.prepare('SELECT * FROM music_tracks ORDER BY is_active DESC, id DESC').all();
+  res.json({ enabled, autoplay, play_mode, tracks });
+});
+
+router.post('/music', requireAdmin, requireMaster, handleUpload, (req, res) => {
+  const audioFile = req.files?.audioFile?.[0];
+  try {
+    if (!audioFile) {
+      return res.status(400).json({ error: 'Berkas lagu (.mp3/.ogg/.wav/.m4a) wajib diunggah.' });
+    }
+    const rawName = path.basename(audioFile.originalname || 'Musik Latar', path.extname(audioFile.originalname || ''));
+    const title = sanitizePlainText(req.body?.title || rawName, 120) || rawName;
+    const artist = sanitizePlainText(req.body?.artist || 'Pustaka Jaringan', 100);
+    const filePath = `/uploads/audio/${audioFile.filename}`;
+
+    const hasActive = db.prepare('SELECT COUNT(*) AS c FROM music_tracks WHERE is_active = 1').get().c > 0;
+    const shouldActivate = req.body?.activate === '1' || req.body?.activate === 'true' || !hasActive;
+    if (shouldActivate) {
+      db.prepare('UPDATE music_tracks SET is_active = 0').run();
+    }
+
+    const r = db
+      .prepare('INSERT INTO music_tracks (title, artist, file_path, file_size, is_active) VALUES (?, ?, ?, ?, ?)')
+      .run(title, artist, filePath, audioFile.size || 0, shouldActivate ? 1 : 0);
+    const id = Number(r.lastInsertRowid);
+    logAudit(req.admin, 'create', 'music', id, title, `Unggah musik latar${shouldActivate ? ' & aktifkan' : ''}`);
+    const track = db.prepare('SELECT * FROM music_tracks WHERE id = ?').get(id);
+    res.status(201).json({ track, message: 'Lagu berhasil ditambahkan ke daftar platform.' });
+  } catch (err) {
+    if (audioFile && fs.existsSync(audioFile.path)) fs.unlinkSync(audioFile.path);
+    res.status(500).json({ error: `Gagal mengunggah lagu: ${err.message}` });
+  }
+});
+
+router.patch('/music/toggle', requireAdmin, requireMaster, (req, res) => {
+  const enabled = req.body?.enabled === true || req.body?.enabled === '1' || req.body?.enabled === 1;
+  setSetting('music_enabled', enabled ? '1' : '0');
+  logAudit(req.admin, 'update', 'music', null, 'Musik Latar Platform', enabled ? 'Mengaktifkan musik latar' : 'Menonaktifkan musik latar');
+  res.json({
+    ok: true,
+    enabled,
+    message: enabled ? 'Musik latar di seluruh platform sekarang AKTIF.' : 'Musik latar di seluruh platform DINONAKTIFKAN.',
+  });
+});
+
+router.patch('/music/settings', requireAdmin, requireMaster, (req, res) => {
+  const body = req.body || {};
+  if (body.enabled !== undefined) {
+    const on = body.enabled === true || body.enabled === '1' || body.enabled === 1;
+    setSetting('music_enabled', on ? '1' : '0');
+  }
+  if (body.autoplay !== undefined) {
+    const auto = body.autoplay === true || body.autoplay === '1' || body.autoplay === 1;
+    setSetting('music_autoplay', auto ? '1' : '0');
+  }
+  if (body.play_mode !== undefined) {
+    const mode = String(body.play_mode || '').trim();
+    if (!['shuffle', 'sequential', 'single'].includes(mode)) {
+      return res.status(400).json({ error: 'Mode putar musik tidak valid.' });
+    }
+    setSetting('music_play_mode', mode);
+  }
+  const enabled = getSetting('music_enabled', '1') !== '0';
+  const autoplay = getSetting('music_autoplay', '0') === '1';
+  const rawMode = getSetting('music_play_mode', 'shuffle');
+  const play_mode = ['shuffle', 'sequential', 'single'].includes(rawMode) ? rawMode : 'shuffle';
+  logAudit(req.admin, 'update', 'music', null, 'Pengaturan Musik Latar', `Autoplay=${autoplay ? 'ON' : 'OFF'}, Mode=${play_mode}`);
+  res.json({
+    ok: true,
+    enabled,
+    autoplay,
+    play_mode,
+    message: 'Pengaturan pemutaran musik latar berhasil disimpan.',
+  });
+});
+
+router.patch('/music/:id/activate', requireAdmin, requireMaster, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, title FROM music_tracks WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Lagu tidak ditemukan.' });
+  db.prepare('UPDATE music_tracks SET is_active = 0').run();
+  db.prepare('UPDATE music_tracks SET is_active = 1 WHERE id = ?').run(id);
+  logAudit(req.admin, 'update', 'music', id, existing.title, 'Mengganti lagu aktif platform');
+  res.json({ ok: true, id, message: `Lagu "${existing.title}" sekarang aktif diputar untuk pengunjung.` });
+});
+
+router.delete('/music/:id', requireAdmin, requireMaster, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, title, file_path, is_active FROM music_tracks WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Lagu tidak ditemukan.' });
+  db.prepare('DELETE FROM music_tracks WHERE id = ?').run(id);
+  removeUploadedFile(existing.file_path);
+  if (existing.is_active) {
+    const nextTrack = db.prepare('SELECT id FROM music_tracks ORDER BY id DESC LIMIT 1').get();
+    if (nextTrack) db.prepare('UPDATE music_tracks SET is_active = 1 WHERE id = ?').run(nextTrack.id);
+  }
+  logAudit(req.admin, 'delete', 'music', id, existing.title, 'Menghapus lagu dari daftar musik latar');
+  res.json({ ok: true });
+});
+
+// ==========================================
+// SUB-GALERI KEGIATAN KOLEKTIF (MASTER & CHILD — MAKS. 10 FOTO AKTIF)
+// ==========================================
+
+const MAX_COLLECTIVE_GALLERY_ACTIVE = 10;
+
+function resolveGalleryTargetAdmin(req, explicitAdminId) {
+  if (req.admin.role === 'master' && explicitAdminId) {
+    const id = Number(explicitAdminId);
+    if (Number.isInteger(id) && id > 0) {
+      const target = db.prepare('SELECT id, name FROM admins WHERE id = ?').get(id);
+      if (target) return target;
+    }
+  }
+  return { id: req.admin.id, name: req.admin.name };
+}
+
+router.get('/gallery', requireAdmin, (req, res) => {
+  const target = resolveGalleryTargetAdmin(req, req.query.admin_id);
+  const photos = db
+    .prepare(
+      `SELECT id, admin_id, image_path, caption, event_date, sort_order, is_archived, created_at, updated_at
+       FROM collective_photos
+       WHERE admin_id = ?
+       ORDER BY is_archived ASC, sort_order ASC, id DESC`
+    )
+    .all(target.id);
+  const activeCount = photos.filter((p) => !p.is_archived).length;
+  const archivedCount = photos.length - activeCount;
+  const collectives =
+    req.admin.role === 'master'
+      ? db.prepare("SELECT id, name, role FROM admins WHERE is_active = 1 ORDER BY CASE WHEN role='master' THEN 0 ELSE 1 END, LOWER(name) ASC").all()
+      : [];
+
+  res.json({
+    admin_id: target.id,
+    collective_name: target.name,
+    max_active: MAX_COLLECTIVE_GALLERY_ACTIVE,
+    active_count: activeCount,
+    archived_count: archivedCount,
+    photos,
+    collectives,
+  });
+});
+
+router.post('/gallery', requireAdmin, handleUpload, (req, res) => {
+  const photoFile = req.files?.galleryPhoto?.[0];
+  if (!photoFile) {
+    return res.status(400).json({ error: 'Berkas foto kegiatan (JPG/PNG/WebP) wajib diunggah.' });
+  }
+
+  const parsed = collectivePhotoSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    cleanupReqFiles(req.files);
+    return res.status(400).json({ error: formatZodError(parsed.error) });
+  }
+
+  const target = resolveGalleryTargetAdmin(req, req.body?.admin_id);
+  const isArchived =
+    parsed.data.is_archived === true || parsed.data.is_archived === '1' || parsed.data.is_archived === 1 ? 1 : 0;
+
+  if (!isArchived) {
+    const activeCount = db
+      .prepare('SELECT COUNT(*) AS cnt FROM collective_photos WHERE admin_id = ? AND is_archived = 0')
+      .get(target.id).cnt;
+    if (activeCount >= MAX_COLLECTIVE_GALLERY_ACTIVE) {
+      cleanupReqFiles(req.files);
+      return res.status(400).json({
+        error: `Kuota galeri aktif maksimal ${MAX_COLLECTIVE_GALLERY_ACTIVE} foto. Arsipkan atau hapus foto lama terlebih dahulu, atau simpan foto baru ke Arsip.`,
+      });
+    }
+  }
+
+  const caption = sanitizePlainText(parsed.data.caption || '', 180);
+  const eventDate = sanitizePlainText(parsed.data.event_date || '', 40);
+  const imagePath = `/uploads/gallery/${photoFile.filename}`;
+  const maxOrder = db
+    .prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM collective_photos WHERE admin_id = ?')
+    .get(target.id).m;
+
+  const info = db
+    .prepare(
+      `INSERT INTO collective_photos (admin_id, image_path, caption, event_date, sort_order, is_archived)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    .run(target.id, imagePath, caption, eventDate, Number(maxOrder) + 1, isArchived);
+
+  const photo = db.prepare('SELECT * FROM collective_photos WHERE id = ?').get(info.lastInsertRowid);
+  logAudit(req.admin, 'create', 'gallery', photo.id, `${target.name}`, caption || 'Unggah foto kegiatan kolektif');
+  res.status(201).json({
+    photo,
+    message: isArchived ? 'Foto kegiatan disimpan ke Arsip Galeri.' : 'Foto kegiatan berhasil ditambahkan ke galeri kolektif.',
+  });
+});
+
+router.put('/gallery/reorder', requireAdmin, (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+  if (ids.length === 0) {
+    return res.status(400).json({ error: 'Daftar urutan foto tidak valid.' });
+  }
+
+  const rows = db.prepare(`SELECT id, admin_id FROM collective_photos WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+  if (req.admin.role !== 'master' && rows.some((r) => r.admin_id !== req.admin.id)) {
+    return res.status(403).json({ error: 'Akses ditolak: Anda hanya bisa mengurutkan galeri kolektif sendiri.' });
+  }
+
+  const isMaster = req.admin.role === 'master' ? 1 : 0;
+  const upd = db.prepare(
+    "UPDATE collective_photos SET sort_order = ?, updated_at = datetime('now') WHERE id = ? AND (? = 1 OR admin_id = ?)"
+  );
+  db.exec('BEGIN');
+  try {
+    ids.forEach((id, idx) => upd.run(idx + 1, id, isMaster, req.admin.id));
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  logAudit(req.admin, 'update', 'gallery', null, req.admin.name, `Mengatur ulang urutan ${ids.length} foto galeri`);
+  res.json({ ok: true, message: 'Urutan foto galeri berhasil disimpan.' });
+});
+
+router.put('/gallery/:id', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM collective_photos WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Foto galeri tidak ditemukan.' });
+  if (req.admin.role !== 'master' && existing.admin_id !== req.admin.id) {
+    return res.status(403).json({ error: 'Akses ditolak: foto ini milik kolektif lain.' });
+  }
+
+  const parsed = collectivePhotoSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: formatZodError(parsed.error) });
+
+  const nextCaption =
+    parsed.data.caption !== undefined ? sanitizePlainText(parsed.data.caption, 180) : existing.caption || '';
+  const nextDate =
+    parsed.data.event_date !== undefined ? sanitizePlainText(parsed.data.event_date, 40) : existing.event_date || '';
+  const nextArchived =
+    parsed.data.is_archived !== undefined
+      ? parsed.data.is_archived === true || parsed.data.is_archived === '1' || parsed.data.is_archived === 1
+        ? 1
+        : 0
+      : existing.is_archived;
+
+  if (existing.is_archived && !nextArchived) {
+    const activeCount = db
+      .prepare('SELECT COUNT(*) AS cnt FROM collective_photos WHERE admin_id = ? AND is_archived = 0')
+      .get(existing.admin_id).cnt;
+    if (activeCount >= MAX_COLLECTIVE_GALLERY_ACTIVE) {
+      return res.status(400).json({
+        error: `Kuota galeri aktif maksimal ${MAX_COLLECTIVE_GALLERY_ACTIVE} foto. Arsipkan atau hapus foto aktif lainnya terlebih dahulu.`,
+      });
+    }
+  }
+
+  db.prepare(
+    `UPDATE collective_photos
+     SET caption = ?, event_date = ?, is_archived = ?, updated_at = datetime('now')
+     WHERE id = ?`
+  ).run(nextCaption, nextDate, nextArchived, id);
+
+  const photo = db.prepare('SELECT * FROM collective_photos WHERE id = ?').get(id);
+  logAudit(req.admin, 'update', 'gallery', id, nextCaption || `Foto #${id}`, nextArchived ? 'Arsipkan / ubah foto galeri' : 'Perbarui foto galeri');
+  res.json({ ok: true, photo, message: 'Foto galeri berhasil diperbarui.' });
+});
+
+router.delete('/gallery/:id', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM collective_photos WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Foto galeri tidak ditemukan.' });
+  if (req.admin.role !== 'master' && existing.admin_id !== req.admin.id) {
+    return res.status(403).json({ error: 'Akses ditolak: foto ini milik kolektif lain.' });
+  }
+
+  db.prepare('DELETE FROM collective_photos WHERE id = ?').run(id);
+  removeUploadedFile(existing.image_path);
+  logAudit(req.admin, 'delete', 'gallery', id, existing.caption || `Foto #${id}`, 'Menghapus foto galeri kolektif');
+  res.json({ ok: true, message: 'Foto galeri berhasil dihapus.' });
 });
 
 // ==========================================

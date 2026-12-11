@@ -15,9 +15,31 @@ import { cleanupReader, mountReader } from './reader.js';
 import { mountFlipbook } from './flipbook.js';
 import { cleanupFilmPlayer, renderFilmCard, renderFilmCatalog, renderFilmDetail, renderFilmPlayer } from './film.js';
 import { mountAdmin } from './admin.js';
-import { animateHomeHero, animatePageCards, cleanupMotion, initScrollProgressBar } from './motion.js';
+import { animateHomeHero, animatePageCards, cleanupMotion, initFooterMascot, initScrollProgressBar } from './motion.js';
+import { initBackgroundMusic } from './music.js';
 
 const main = document.getElementById('main-content');
+
+function syncClientMeta(description, canonicalPath) {
+  if (description) {
+    let descEl = document.querySelector('meta[name="description"]');
+    if (!descEl) {
+      descEl = document.createElement('meta');
+      descEl.name = 'description';
+      document.head.appendChild(descEl);
+    }
+    descEl.content = String(description).replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
+  if (canonicalPath) {
+    let linkEl = document.querySelector('link[rel="canonical"]');
+    if (!linkEl) {
+      linkEl = document.createElement('link');
+      linkEl.rel = 'canonical';
+      document.head.appendChild(linkEl);
+    }
+    linkEl.href = `${window.location.origin}${canonicalPath}`;
+  }
+}
 
 function esc(s) {
   return String(s ?? '')
@@ -123,11 +145,12 @@ document.getElementById('share-modal').addEventListener('click', (e) => {
 // Shared Book Card Renderer
 function renderBookCard(book) {
   const category = catLabel(book);
+  const featured = Boolean(book.is_starred || book.is_collective_featured);
   return `
-    <article class="book-card${book.is_starred ? ' is-starred-card' : ''}">
+    <article class="book-card${featured ? ' is-starred-card' : ''}">
       <a href="/buku/${esc(book.slug)}" data-link class="book-cover-wrap" aria-label="${esc(book.title)}">
         <img src="${esc(book.cover_path)}" alt="Sampul ${esc(book.title)}" loading="lazy">
-        ${book.is_starred ? `<span class="star-featured-badge" title="${getLang() === 'en' ? 'Featured Pick' : 'Pilihan Unggulan'}">★</span>` : ''}
+        ${featured ? `<span class="star-featured-badge" title="${getLang() === 'en' ? 'Featured Pick' : 'Pilihan Unggulan'}">★</span>` : ''}
         <span class="book-lang-badge">${esc((book.language || 'id').toUpperCase())}</span>
       </a>
       <div class="book-card-body">
@@ -910,8 +933,11 @@ async function renderCollections(slug = '') {
     const page = Math.max(1, Number(params.get('page') || 1));
     const current = catRes.categories.find((c) => c.slug === slug);
     const isFilmCat = current?.type === 'film';
+    const isSketchCat = current?.type === 'sketch';
     const itemsRes = isFilmCat
       ? await api.getFilms({ category: slug, page, limit: 12 })
+      : isSketchCat
+      ? await api.getSketches({ category: slug, page, limit: 12 })
       : await api.getBooks({ category: slug, page, limit: 12 });
 
     main.innerHTML = `
@@ -922,6 +948,7 @@ async function renderCollections(slug = '') {
           <span>${esc(current ? catLabel(current) : slug)}</span>
         </div>
         <div class="page-header" style="padding-top:8px;">
+          ${isSketchCat ? `<span class="pj-tag-box" style="margin-bottom:8px;">${isEn ? 'COLORING SKETCHES (JPG)' : 'SKETSA MEWARNAI ANAK (JPG)'}</span>` : ''}
           <h1>${esc(current ? catLabel(current) : slug)}</h1>
           <p>${esc(current ? (isEn ? current.description_en || current.description : current.description) : '')}</p>
         </div>
@@ -932,6 +959,10 @@ async function renderCollections(slug = '') {
               ? itemsRes.films.length === 0
                 ? `<div class="empty-state"><h3>${isEn ? 'No films in this category yet' : 'Belum ada film di kategori ini'}</h3></div>`
                 : `<div class="film-grid">${itemsRes.films.map(renderFilmCard).join('')}</div>`
+              : isSketchCat
+              ? itemsRes.sketches.length === 0
+                ? `<div class="empty-state"><h3>${isEn ? 'No coloring sketches in this category yet' : 'Belum ada sketsa mewarnai di kategori ini'}</h3></div>`
+                : `<div class="sketch-grid">${itemsRes.sketches.map(renderSketchCard).join('')}</div>`
               : itemsRes.books.length === 0
               ? `<div class="empty-state"><h3>${esc(t('noBooksTitle'))}</h3><p>${esc(t('noBooksDesc'))}</p></div>`
               : `<div class="book-grid">${itemsRes.books.map(renderBookCard).join('')}</div>`
@@ -940,11 +971,13 @@ async function renderCollections(slug = '') {
         </section>
       </div>
     `;
+    if (isSketchCat) attachSketchGridListeners(main);
     return;
   }
 
-  const bookCats = catRes.categories.filter((c) => c.type !== 'film');
+  const bookCats = catRes.categories.filter((c) => c.type === 'book');
   const filmCats = catRes.categories.filter((c) => c.type === 'film');
+  const sketchCats = catRes.categories.filter((c) => c.type === 'sketch');
   const KL = (idText, enText) => (isEn ? enText : idText);
 
   main.innerHTML = `
@@ -1150,15 +1183,18 @@ async function renderCollections(slug = '') {
           </div>
           <div class="koleksi-jump-pill" role="navigation" aria-label="${KL('Lompat cepat kategori', 'Quick jump')}">
             <button type="button" class="koleksi-jump-btn active" data-jump="#koleksi-books">
-              E-Book (${bookCats.length} ${KL('Kategori', 'Categories')})
+              E-Book (${bookCats.length})
             </button>
             ${
               filmCats.length > 0
                 ? `<button type="button" class="koleksi-jump-btn" data-jump="#koleksi-films">
-                    Film (${filmCats.length} ${KL('Genre', 'Genres')})
+                    Film (${filmCats.length})
                   </button>`
                 : ''
             }
+            <button type="button" class="koleksi-jump-btn" data-jump="#koleksi-sketches">
+              ${KL('Sketsa Mewarnai', 'Coloring Sketches')} (${sketchCats.length})
+            </button>
           </div>
         </div>
       </section>
@@ -1173,7 +1209,7 @@ async function renderCollections(slug = '') {
             type="search"
             id="koleksi-search-input"
             class="text-input koleksi-search-input"
-            placeholder="${KL('Cari kategori buku atau genre film...', 'Search book categories or film genres...')}"
+            placeholder="${KL('Cari kategori buku, genre film, atau sketsa mewarnai...', 'Search book categories, film genres, or coloring sketches...')}"
             autocomplete="off"
           >
         </div>
@@ -1187,6 +1223,7 @@ async function renderCollections(slug = '') {
   const CATS_PER_PAGE = 16;
   let bookCatPage = 1;
   let filmCatPage = 1;
+  let sketchCatPage = 1;
   let currentFilterQ = '';
 
   const renderKoleksiGrids = (filterQ = '') => {
@@ -1208,15 +1245,18 @@ async function renderCollections(slug = '') {
     const filteredFilms = filmCats
       .map((c, idx) => ({ c, idx }))
       .filter(({ c }) => matchesQuery(c));
+    const filteredSketches = sketchCats
+      .map((c, idx) => ({ c, idx }))
+      .filter(({ c }) => matchesQuery(c));
 
     if (countEl) {
-      const totalMatched = filteredBooks.length + filteredFilms.length;
+      const totalMatched = filteredBooks.length + filteredFilms.length + filteredSketches.length;
       countEl.textContent = qLower
         ? KL(`Menampilkan ${totalMatched} kategori`, `Showing ${totalMatched} categories`)
         : '';
     }
 
-    if (filteredBooks.length === 0 && filteredFilms.length === 0) {
+    if (filteredBooks.length === 0 && filteredFilms.length === 0 && filteredSketches.length === 0) {
       gridsHost.innerHTML = `
         <div class="empty-state" style="margin-top:24px;">
           <h3>${KL('Kategori tidak ditemukan', 'No matching categories')}</h3>
@@ -1233,6 +1273,10 @@ async function renderCollections(slug = '') {
     const filmTotalPages = Math.max(1, Math.ceil(filteredFilms.length / CATS_PER_PAGE));
     filmCatPage = Math.min(Math.max(1, filmCatPage), filmTotalPages);
     const pagedFilms = filteredFilms.slice((filmCatPage - 1) * CATS_PER_PAGE, filmCatPage * CATS_PER_PAGE);
+
+    const sketchTotalPages = Math.max(1, Math.ceil(filteredSketches.length / CATS_PER_PAGE));
+    sketchCatPage = Math.min(Math.max(1, sketchCatPage), sketchTotalPages);
+    const pagedSketches = filteredSketches.slice((sketchCatPage - 1) * CATS_PER_PAGE, sketchCatPage * CATS_PER_PAGE);
 
     gridsHost.innerHTML = `
       ${
@@ -1307,6 +1351,44 @@ async function renderCollections(slug = '') {
       `
           : ''
       }
+
+      ${
+        filteredSketches.length > 0
+          ? `
+        <h2 class="section-heading koleksi-section-heading" id="koleksi-sketches">
+          <span class="koleksi-sec-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
+          </span>
+          <span>${KL('Sketsa Mewarnai (Gambar JPG Anak)', 'Coloring Sketches (Printable JPG)')}</span>
+          <span class="koleksi-title-spark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L14.2 9.2L21 12L14.2 14.8L12 22L9.8 14.8L3 12L9.8 9.2Z"/></svg>
+          </span>
+        </h2>
+        <div class="category-grid category-grid-zine">
+          ${pagedSketches
+            .map(
+              ({ c, idx }) => `
+            <a href="/koleksi/${esc(c.slug)}" data-link class="category-card cat-card-zine cat-card-sketch">
+              <div class="cat-card-top">
+                <div class="cat-card-index-row">
+                  <span class="cat-card-idx">[${String(idx + 1).padStart(2, '0')}]</span>
+                  <span class="cat-count-terra">${c.sketch_count || 0} ${KL('sketsa', 'sketches')}</span>
+                </div>
+                <h3 class="cat-card-title">${esc(catLabel(c))}</h3>
+                <p class="cat-card-desc">${esc(isEn ? c.description_en || c.description : c.description)}</p>
+              </div>
+              <div class="cat-card-footer">
+                <span class="cat-card-cta">${KL('Lihat', 'View')} →</span>
+              </div>
+            </a>
+          `
+            )
+            .join('')}
+        </div>
+        ${renderClientPagination(sketchCatPage, sketchTotalPages, 'data-koleksi-sketch-page', KL('Navigasi halaman sketsa mewarnai', 'Coloring sketch pagination'))}
+      `
+          : ''
+      }
     `;
 
     gridsHost.querySelectorAll('[data-koleksi-book-page]').forEach((btn) => {
@@ -1324,6 +1406,14 @@ async function renderCollections(slug = '') {
         scrollToTargetSection('#koleksi-films');
       });
     });
+
+    gridsHost.querySelectorAll('[data-koleksi-sketch-page]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sketchCatPage = Number(btn.getAttribute('data-koleksi-sketch-page'));
+        renderKoleksiGrids(currentFilterQ);
+        scrollToTargetSection('#koleksi-sketches');
+      });
+    });
   };
 
   renderKoleksiGrids('');
@@ -1331,6 +1421,7 @@ async function renderCollections(slug = '') {
   document.getElementById('koleksi-search-input')?.addEventListener('input', (e) => {
     bookCatPage = 1;
     filmCatPage = 1;
+    sketchCatPage = 1;
     renderKoleksiGrids(e.target.value);
   });
 
@@ -1722,7 +1813,12 @@ async function renderBookDetail(slug) {
   const progress = getReadingProgress(book.slug);
   const excerpt = (book.pages && book.pages.find((p, i) => i > 0 && p.trim().length > 40)) || (book.pages && book.pages[0]) || '';
 
-  document.title = `${book.title} — ${book.author} | Arsip Bawah Tanah`;
+  const siteName = cachedBranding?.site_name || 'Pustaka Jaringan';
+  document.title = `${book.title} — ${book.author} | ${siteName}`;
+  syncClientMeta(
+    book.description || `Baca online dan unduh ${book.title} karya ${book.author} secara gratis di ${siteName}.`,
+    `/buku/${encodeURIComponent(book.slug)}`
+  );
 
   main.innerHTML = `
     <div class="container">
@@ -1915,13 +2011,15 @@ async function renderCollectives(name = '') {
 
   if (name) {
     main.innerHTML = `<div class="container" style="padding:40px 20px;color:var(--text-muted);">${L('Memuat koleksi kolektif...', 'Loading collective archive...')}</div>`;
-    let collective, books, films;
+    let collective, books, films, sketches, gallery;
     try {
       const res = await api.getCollective(name);
       if (res && res.collective) {
         collective = res.collective;
         books = res.books || [];
-        films = res.films || [];
+        films = (res.films || []).map((f) => ({ ...f, is_starred: f.is_starred || f.is_collective_featured }));
+        sketches = res.sketches || [];
+        gallery = Array.isArray(res.gallery) ? res.gallery : [];
       } else {
         const all = await loadCollectivesFallback();
         const found = all.find((c) => c.name.toLowerCase() === name.toLowerCase());
@@ -1929,6 +2027,8 @@ async function renderCollectives(name = '') {
         collective = found;
         books = found.books;
         films = found.films;
+        sketches = [];
+        gallery = [];
       }
     } catch (err) {
       main.innerHTML = `
@@ -1944,7 +2044,7 @@ async function renderCollectives(name = '') {
     }
 
     const params = new URLSearchParams(window.location.search);
-    const activeTab = params.get('tab') || 'all'; // all | books | films
+    const activeTab = params.get('tab') || 'all'; // all | books | films | sketches
     document.title = `${collective.name} | ${L('Kolektif', 'Collectives')} — ${cachedBranding?.site_name || 'Pustaka Jaringan'}`;
 
     const roleBadge =
@@ -2094,11 +2194,13 @@ async function renderCollectives(name = '') {
           <button type="button" class="pill ${activeTab === 'all' ? 'active' : ''}" data-col-tab="all">${L('Semua', 'All')} (${collective.total_items})</button>
           <button type="button" class="pill ${activeTab === 'books' ? 'active' : ''}" data-col-tab="books">${L('Buku', 'Books')} (${collective.book_count})</button>
           <button type="button" class="pill ${activeTab === 'films' ? 'active' : ''}" data-col-tab="films">${L('Film', 'Films')} (${collective.film_count})</button>
+          ${sketches.length > 0 ? `<button type="button" class="pill ${activeTab === 'sketches' ? 'active' : ''}" data-col-tab="sketches">${L('Sketsa Mewarnai', 'Coloring Sketches')} (${sketches.length})</button>` : ''}
+          <button type="button" class="pill ${activeTab === 'gallery' ? 'active' : ''}" data-col-tab="gallery">${L('Galeri', 'Gallery')} (${gallery.length})</button>
         </div>
 
         ${
-          collective.total_items === 0
-            ? `<div class="empty-state"><h3>${L('Belum ada koleksi publik', 'No public items yet')}</h3><p>${L('Kolektif ini belum menerbitkan buku atau film publik.', 'This collective has not published any public books or films yet.')}</p></div>`
+          activeTab !== 'gallery' && collective.total_items === 0 && gallery.length === 0
+            ? `<div class="empty-state"><h3>${L('Belum ada koleksi publik', 'No public items yet')}</h3><p>${L('Kolektif ini belum menerbitkan buku, film, sketsa, atau foto kegiatan publik.', 'This collective has not published any public books, films, sketches, or gallery photos yet.')}</p></div>`
             : ''
         }
 
@@ -2119,8 +2221,30 @@ async function renderCollectives(name = '') {
         `
             : ''
         }
+
+        ${
+          (activeTab === 'all' || activeTab === 'sketches') && sketches.length > 0
+            ? `
+          <h2 class="section-heading">${L('Sketsa Mewarnai Terbitan', 'Published Coloring Sketches')} (${sketches.length})</h2>
+          <div class="sketch-grid">${sketches.map(renderSketchCard).join('')}</div>
+        `
+            : ''
+        }
+
+        ${
+          (activeTab === 'all' || activeTab === 'gallery') && gallery.length > 0
+            ? renderCollectivePhotoboothGallery(gallery, collective.name, L)
+            : activeTab === 'gallery'
+              ? `<div class="empty-state"><h3>${L('Galeri kegiatan masih kosong', 'Activity gallery is empty')}</h3><p>${L('Kolektif ini belum mengunggah foto dokumentasi kegiatan ke sub-galeri.', 'This collective has not uploaded any activity documentation photos yet.')}</p></div>`
+              : ''
+        }
       </section>
     `;
+    if (sketches.length > 0) attachSketchGridListeners(main);
+    if (gallery.length > 0) {
+      attachGalleryLightbox(main, gallery, L);
+      animatePageCards(main, '.col-photo-frame');
+    }
 
     const copyColBtn = document.getElementById('copy-collective-link-btn');
     const copyColLabel = document.getElementById('copy-collective-link-label');
@@ -2803,6 +2927,9 @@ async function route() {
     } else if (path === '/about') {
       setActiveNav('about');
       await renderAbout();
+    } else if (path === '/donate') {
+      setActiveNav('');
+      await renderDonate();
     } else if (path === '/pustaka') {
       setActiveNav('library');
       document.title = `${t('libraryHeading')} | ${siteTitle}`;
@@ -3083,10 +3210,441 @@ export function applySiteBranding(branding) {
   }
 }
 
+// ============================================================================
+// SKETSA MEWARNAI CARD, PREVIEW & PRINT HELPERS + /donate PAGE
+// ============================================================================
+function renderCollectivePhotoboothGallery(gallery, collectiveName, L) {
+  const tilts = [-1.4, 1.1, -0.8, 1.5, -1.2, 0.9, -1.5, 1.2, -0.7, 1.3];
+  return `
+    <div class="col-gallery-section">
+      <div class="col-gallery-header">
+        <div>
+          <span class="pj-tag-box">${L('DOKUMENTASI KEGIATAN • PHOTOBOOTH ZINE', 'ACTIVITY LOG • PHOTOBOOTH ZINE')}</span>
+          <h2 class="section-heading" style="margin:10px 0 4px;">${L('Galeri Lapak & Kegiatan', 'Collective Activity Gallery')} (${gallery.length}/10)</h2>
+          <p style="margin:0;color:var(--text-muted);font-size:0.86rem;">
+            ${L(`Potret arsip lapak baca dan kegiatan dari ${collectiveName}. Klik foto untuk memperbesar.`, `Field snapshots and reading street activities from ${collectiveName}. Click any photo to enlarge.`)}
+          </p>
+        </div>
+      </div>
+
+      <div class="col-photobooth-grid">
+        ${gallery
+          .map((photo, idx) => {
+            const deg = tilts[idx % tilts.length];
+            const num = String(idx + 1).padStart(2, '0');
+            return `
+              <button
+                type="button"
+                class="col-photo-frame"
+                style="--pb-rot:${deg}deg;"
+                data-gallery-idx="${idx}"
+                aria-label="${esc(photo.caption || `${collectiveName} #${num}`)}"
+              >
+                <span class="col-photo-sprockets" aria-hidden="true">
+                  <span></span><span></span><span></span><span></span><span></span><span></span>
+                </span>
+                <div class="col-photo-img-wrap">
+                  <img src="${esc(photo.image_path)}" alt="${esc(photo.caption || `${collectiveName} #${num}`)}" loading="lazy">
+                </div>
+                <div class="col-photo-footer">
+                  <div class="col-photo-meta-row">
+                    <span class="col-photo-num">#${num}</span>
+                    ${photo.event_date ? `<span class="col-photo-date">${esc(photo.event_date)}</span>` : ''}
+                  </div>
+                  <p class="col-photo-caption">${esc(photo.caption || L('Dokumentasi kegiatan kolektif', 'Collective activity documentation'))}</p>
+                </div>
+              </button>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+function attachGalleryLightbox(root, gallery, L) {
+  if (!root || !Array.isArray(gallery) || gallery.length === 0) return;
+
+  function openLightbox(startIdx) {
+    let idx = Math.max(0, Math.min(gallery.length - 1, startIdx));
+    const existing = document.getElementById('col-gallery-lightbox');
+    if (existing) existing.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'col-gallery-lightbox';
+    modal.className = 'modal-backdrop';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+
+    const renderModalBody = () => {
+      const p = gallery[idx];
+      const num = String(idx + 1).padStart(2, '0');
+      modal.innerHTML = `
+        <div class="modal-card col-gallery-lb-card">
+          <div class="modal-header">
+            <span class="mono" style="font-size:0.8rem;font-weight:700;">#${num} / ${String(gallery.length).padStart(2, '0')} ${p.event_date ? `• ${esc(p.event_date)}` : ''}</span>
+            <button type="button" class="icon-btn" id="col-lb-close" aria-label="${L('Tutup', 'Close')}">&times;</button>
+          </div>
+          <div class="modal-body" style="padding:16px;">
+            <div class="col-gallery-lb-stage">
+              <img src="${esc(p.image_path)}" alt="${esc(p.caption || `Foto #${num}`)}">
+            </div>
+            <p class="col-gallery-lb-caption">${esc(p.caption || L('Dokumentasi kegiatan kolektif', 'Collective activity documentation'))}</p>
+            <div class="col-gallery-lb-nav">
+              <button type="button" class="btn btn-sm" id="col-lb-prev" ${gallery.length <= 1 ? 'disabled' : ''}>← ${L('Sebelumnya', 'Prev')}</button>
+              <button type="button" class="btn btn-sm" id="col-lb-next" ${gallery.length <= 1 ? 'disabled' : ''}>${L('Berikutnya', 'Next')} →</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      modal.querySelector('#col-lb-close')?.addEventListener('click', closeLightbox);
+      modal.querySelector('#col-lb-prev')?.addEventListener('click', () => {
+        idx = (idx - 1 + gallery.length) % gallery.length;
+        renderModalBody();
+      });
+      modal.querySelector('#col-lb-next')?.addEventListener('click', () => {
+        idx = (idx + 1) % gallery.length;
+        renderModalBody();
+      });
+    };
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') closeLightbox();
+      else if (e.key === 'ArrowLeft' && gallery.length > 1) {
+        idx = (idx - 1 + gallery.length) % gallery.length;
+        renderModalBody();
+      } else if (e.key === 'ArrowRight' && gallery.length > 1) {
+        idx = (idx + 1) % gallery.length;
+        renderModalBody();
+      }
+    };
+
+    const closeLightbox = () => {
+      window.removeEventListener('keydown', onKeyDown);
+      modal.remove();
+    };
+
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeLightbox();
+    });
+    window.addEventListener('keydown', onKeyDown);
+    document.body.appendChild(modal);
+    renderModalBody();
+
+    const card = modal.querySelector('.col-gallery-lb-card');
+    if (card && window.gsap && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      window.gsap.fromTo(
+        card,
+        { scale: 0.94, opacity: 0 },
+        { scale: 1, opacity: 1, duration: 0.24, ease: 'power2.out', clearProps: 'transform,opacity' }
+      );
+    }
+  }
+
+  root.querySelectorAll('.col-photo-frame[data-gallery-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openLightbox(Number(btn.getAttribute('data-gallery-idx')) || 0);
+    });
+  });
+}
+
+function renderSketchCard(sketch) {
+  const isEn = getLang() === 'en';
+  const featured = Boolean(sketch.is_collective_featured);
+  const category = catLabel(sketch);
+  return `
+    <article class="sketch-card${featured ? ' is-starred-card' : ''}">
+      <button type="button" class="sketch-thumb-btn" data-sketch-preview="${esc(sketch.slug)}" aria-label="${esc(sketch.title)}">
+        <img src="${esc(sketch.image_path)}" alt="${esc(sketch.title)}" loading="lazy">
+        ${featured ? `<span class="star-featured-badge" title="${isEn ? 'Featured Pick' : 'Pilihan Unggulan'}">★</span>` : ''}
+        <span class="sketch-format-badge">JPG</span>
+      </button>
+      <div class="sketch-card-body">
+        ${category ? `<span class="book-cat">${esc(category)}</span>` : ''}
+        <h3 class="sketch-card-title">${esc(sketch.title)}</h3>
+        <p class="sketch-card-meta">${esc(sketch.artist || sketch.uploaded_by || 'Pustaka Jaringan')} • ⬇ ${Number(sketch.downloads || 0)}</p>
+        ${sketch.description ? `<p class="sketch-card-desc">${esc(sketch.description)}</p>` : ''}
+        <div class="sketch-card-actions">
+          <button type="button" class="btn btn-sm" data-sketch-preview="${esc(sketch.slug)}">${isEn ? 'Preview' : 'Pratinjau'}</button>
+          <a href="/api/sketches/${encodeURIComponent(sketch.slug)}/download" class="btn btn-primary btn-sm">⬇ ${isEn ? 'Download JPG' : 'Unduh JPG'}</a>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function attachSketchGridListeners(root) {
+  root.querySelectorAll('[data-sketch-preview]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const slug = btn.getAttribute('data-sketch-preview');
+      const card = btn.closest('.sketch-card');
+      const img = card?.querySelector('img');
+      const title = card?.querySelector('.sketch-card-title')?.textContent || 'Sketsa Mewarnai';
+      const meta = card?.querySelector('.sketch-card-meta')?.textContent || '';
+      if (!img) return;
+      api.viewSketch(slug).catch(() => {});
+
+      const existing = document.getElementById('sketch-lightbox-modal');
+      if (existing) existing.remove();
+      const isEn = getLang() === 'en';
+      const modal = document.createElement('div');
+      modal.id = 'sketch-lightbox-modal';
+      modal.className = 'modal-backdrop';
+      modal.innerHTML = `
+        <div class="modal-card sketch-lightbox-card">
+          <div class="modal-header">
+            <h2 style="margin:0;font-family:var(--font-serif);">${esc(title)}</h2>
+            <button type="button" class="icon-btn" id="sketch-lb-close" aria-label="Tutup">&times;</button>
+          </div>
+          <div class="modal-body" style="padding:18px;">
+            <div class="sketch-lightbox-plate">
+              <img src="${esc(img.src)}" alt="${esc(title)}">
+            </div>
+            <p style="margin:12px 0 14px;color:var(--text-muted);font-family:var(--font-mono);font-size:0.78rem;">${esc(meta)}</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a href="/api/sketches/${encodeURIComponent(slug)}/download" class="btn btn-primary btn-sm">⬇ ${isEn ? 'Download High-Res JPG' : 'Unduh JPG Siap Cetak'}</a>
+              <button type="button" class="btn btn-sm" id="sketch-lb-print">🖨 ${isEn ? 'Print Coloring Sheet' : 'Cetak Lembar Mewarnai'}</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+      document.getElementById('sketch-lb-close')?.addEventListener('click', () => modal.remove());
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.remove();
+      });
+      document.getElementById('sketch-lb-print')?.addEventListener('click', () => {
+        const w = window.open('', '_blank', 'width=900,height=700');
+        if (!w) return;
+        w.document.write(`<!doctype html><html><head><title>${esc(title)}</title><style>body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff;}img{max-width:95vw;max-height:95vh;object-fit:contain;}</style></head><body><img src="${esc(img.src)}" onload="window.print()"></body></html>`);
+        w.document.close();
+      });
+    });
+  });
+}
+
+async function renderDonate() {
+  const isEn = getLang() === 'en';
+  const DL = (idText, enText) => (isEn ? enText : idText);
+  main.innerHTML = `<div class="container" style="padding:40px 20px;color:var(--text-muted);">${DL('Memuat halaman donasi...', 'Loading donation page...')}</div>`;
+
+  let data;
+  try {
+    data = await api.getDonations();
+  } catch (err) {
+    main.innerHTML = `<div class="container" style="padding-top:32px;"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+    return;
+  }
+
+  document.title = `${DL('Donasi', 'Donate')} — ${cachedBranding?.site_name || 'Pustaka Jaringan'}`;
+  const donations = Array.isArray(data?.donations) ? data.donations : [];
+  const totalAmount = Number(data?.total_amount || 0);
+  const formatRp = (n) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`;
+  const isDefaultDonateTitle = !data.title || data.title === 'Dukung Pustaka Jaringan';
+  const isDefaultDonateDesc =
+    !data.description ||
+    data.description.startsWith('Donasi kolektif digunakan secara transparan untuk biaya server');
+  const isDefaultQrisNote =
+    !data.qris_note ||
+    data.qris_note.startsWith('Pindai kode QRIS di atas melalui aplikasi');
+
+  const heroTitle = isEn
+    ? data.title_en || (isDefaultDonateTitle ? 'Support Pustaka Jaringan' : data.title)
+    : data.title || 'Dukung Pustaka Jaringan';
+  const heroDesc = isEn
+    ? data.description_en ||
+      (isDefaultDonateDesc
+        ? 'Collective donations transparently fund server infrastructure, street library digitization, and open-access reading materials.'
+        : data.description)
+    : data.description ||
+      'Donasi kolektif digunakan secara transparan untuk biaya server, digitalisasi arsip perpustakaan jalanan, dan pengadaan bahan bacaan terbuka.';
+  const qrisNote = isEn
+    ? data.qris_note_en ||
+      (isDefaultQrisNote
+        ? 'Scan the QRIS code above using any Indonesian mobile banking or e-wallet app, or download the QRIS image.'
+        : data.qris_note)
+    : data.qris_note ||
+      'Pindai kode QRIS di atas melalui aplikasi e-wallet atau mobile banking pilihan Anda.';
+
+  main.innerHTML = `
+    <div class="container" style="padding-top:26px;">
+      <section class="donate-hero-frame">
+        <div class="donate-hero-inner">
+          <div class="donate-hero-eyebrow-row">
+            <span class="pj-tag-box">${DL('DUKUNGAN KOLEKTIF • TRANSPARANSI', 'COLLECTIVE SUPPORT • TRANSPARENCY')}</span>
+            <span class="donate-eyebrow-spark" aria-hidden="true">✦</span>
+          </div>
+          <h1 class="koleksi-hero-title">${esc(heroTitle)}</h1>
+          <p class="koleksi-hero-sub">${esc(heroDesc)}</p>
+        </div>
+
+        <!-- Woodcut Zine Illustration: Network Nodes, Open Books & Hands Planting a Sprout -->
+        <svg class="donate-hero-art" viewBox="0 0 420 190" fill="none" aria-hidden="true">
+          <g class="donate-art-net" stroke="currentColor" stroke-width="1.4" opacity="0.55">
+            <path d="M40 42 L115 24 L185 72 L265 36 L345 64 L398 32"/>
+            <path d="M115 24 L152 130 L248 158 L185 72"/>
+            <path d="M265 36 L295 118 L385 138 L345 64"/>
+            <path d="M35 128 L98 92 L152 130"/>
+          </g>
+          <g class="donate-art-nodes">
+            <circle cx="40" cy="42" r="4" fill="#4A5D3B"/>
+            <circle cx="115" cy="24" r="5" fill="#DDA142"/>
+            <circle cx="185" cy="72" r="4.5" fill="#4A5D3B"/>
+            <circle cx="265" cy="36" r="5" fill="#C94F36"/>
+            <circle cx="345" cy="64" r="4.5" fill="#4A5D3B"/>
+            <circle cx="398" cy="32" r="4" fill="#DDA142"/>
+            <circle cx="152" cy="130" r="4" fill="#4A5D3B"/>
+            <circle cx="385" cy="138" r="4.5" fill="#DDA142"/>
+          </g>
+          <!-- Open Book Top-Left -->
+          <g transform="translate(88 22) rotate(-14)">
+            <path d="M0 10 C12 4, 24 4, 34 12 L34 52 C24 46, 12 46, 0 52 Z" fill="#FAF7F2" stroke="currentColor" stroke-width="2"/>
+            <path d="M68 10 C56 4, 44 4, 34 12 L34 52 C44 46, 56 46, 68 52 Z" fill="#F4EFE6" stroke="currentColor" stroke-width="2"/>
+            <path d="M8 20 H26 M8 28 H26 M8 36 H22 M42 20 H60 M42 28 H60 M42 36 H56" stroke="currentColor" stroke-width="1.3" opacity="0.65"/>
+          </g>
+          <!-- Open Book Bottom-Right -->
+          <g transform="translate(306 96) rotate(-10)">
+            <path d="M0 8 C11 3, 21 3, 30 10 L30 44 C21 39, 11 39, 0 44 Z" fill="#FAF7F2" stroke="currentColor" stroke-width="2"/>
+            <path d="M60 8 C49 3, 39 3, 30 10 L30 44 C39 39, 49 39, 60 44 Z" fill="#F4EFE6" stroke="currentColor" stroke-width="2"/>
+            <path d="M7 17 H23 M7 25 H23 M37 17 H53 M37 25 H53" stroke="currentColor" stroke-width="1.3" opacity="0.65"/>
+          </g>
+          <!-- Sprouting Seedling Held by Hands -->
+          <g>
+            <!-- Lower Receiving Hand & Soil Mound -->
+            <path d="M214 148 Q242 134 270 148 Q254 160 226 160 Z" fill="#4A5D3B" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M168 158 C192 158, 206 168, 224 168 L266 168 C280 168, 286 156, 272 152 L248 156 L220 156 C204 150, 190 144, 168 144 Z" fill="#FAF7F2" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            <!-- Seedling Stem & Olive Leaves -->
+            <path d="M242 144 Q241 118 242 96" stroke="#4A5D3B" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M242 114 C224 112, 212 100, 216 86 C230 88, 240 98, 242 114 Z" fill="#7F9669" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <path d="M242 104 C260 100, 270 86, 265 74 C252 78, 244 88, 242 104 Z" fill="#4A5D3B" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <!-- Upper Nurturing Hand -->
+            <path d="M312 18 C286 30, 268 42, 250 56 C244 61, 249 69, 257 65 L276 54 L264 72 C260 77, 268 82, 274 75 L292 56 L326 36 Z" fill="#FAF7F2" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </g>
+          <!-- Woodcut Starbursts -->
+          <g stroke="#DDA142" stroke-width="1.8" stroke-linecap="round">
+            <path d="M62 154 V168 M55 161 H69 M57 156 L67 166 M67 156 L57 166"/>
+            <path d="M366 36 V48 M360 42 H372"/>
+          </g>
+          <circle cx="294" cy="22" r="3" fill="#C94F36"/>
+        </svg>
+      </section>
+
+      <div class="donate-layout">
+        <!-- Left Column: QRIS Scan Plate -->
+        <aside class="panel-card donate-qris-card">
+          <h2 class="donate-card-title donate-qris-heading">
+            <span class="donate-heart-ico" aria-hidden="true">♥</span>
+            <span>${DL('Donasi Cepat via QRIS', 'Quick Donate via QRIS')}</span>
+            <span class="donate-spark-ico" aria-hidden="true">✦</span>
+          </h2>
+          ${(() => {
+            if (!data.qris_image) {
+              return `<div class="empty-state" style="padding:28px 16px;">
+                   <p style="margin:0;">${DL('Gambar QRIS belum diunggah oleh Master Admin.', 'QRIS image has not been uploaded by Master Admin yet.')}</p>
+                 </div>`;
+            }
+            const extMatch = String(data.qris_image).match(/\.(png|jpe?g|webp)(?:[?#].*)?$/i);
+            const qrisExt = extMatch ? `.${extMatch[1].toLowerCase()}` : '.png';
+            return `
+              <div class="donate-qris-plate">
+                <img src="${esc(data.qris_image)}" alt="Kode QRIS Donasi Pustaka Jaringan">
+              </div>
+              <a href="${esc(data.qris_image)}" download="QRIS-Pustaka-Jaringan${qrisExt}" class="btn btn-primary btn-sm donate-qris-download-btn">
+                ⬇ ${DL('UNDUH GAMBAR QRIS', 'DOWNLOAD QRIS IMAGE')}
+              </a>
+            `;
+          })()}
+          <p class="donate-qris-note">${esc(qrisNote)}</p>
+          <p class="donate-qris-subnote">${DL('Semua sumbangan langsung masuk kas kolektif untuk keberlanjutan arsip publik.', 'All contributions go directly into our collective fund to keep the public archive free and open.')}</p>
+        </aside>
+
+        <!-- Right Column: Totals & Transparent Donation Ledger -->
+        <div class="panel-card donate-ledger-card">
+          <div class="donate-kpi-row">
+            <div class="donate-kpi-box">
+              <div class="donate-kpi-text">
+                <span class="donate-kpi-lbl">${DL('TOTAL DONASI TERKUMPUL', 'TOTAL DONATIONS RECEIVED')}</span>
+                <strong class="donate-kpi-val">${formatRp(totalAmount)}</strong>
+              </div>
+              <span class="donate-kpi-icon" aria-hidden="true">
+                <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+                  <rect x="4" y="8" width="26" height="17" rx="2" fill="#4A5D3B" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8"/>
+                  <circle cx="17" cy="16.5" r="4.2" fill="#DDA142" fill-opacity="0.4" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M27.5 23 C25.5 21.2 24 22.8 25.2 25 L28 28.2 L30.8 25 C32 22.8 30.5 21.2 28.5 23 Z" fill="#C94F36" stroke="currentColor" stroke-width="1.3"/>
+                </svg>
+              </span>
+            </div>
+            <div class="donate-kpi-box">
+              <div class="donate-kpi-text">
+                <span class="donate-kpi-lbl">${DL('JUMLAH TRANSAKSI TERCATAT', 'RECORDED CONTRIBUTIONS')}</span>
+                <strong class="donate-kpi-val donate-kpi-count">${donations.length}</strong>
+              </div>
+              <span class="donate-kpi-icon" aria-hidden="true">
+                <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+                  <rect x="6" y="5" width="18" height="24" rx="2" fill="#FAF7F2" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8"/>
+                  <path d="M10 11 H20 M10 16 H18 M10 21 H16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                  <circle cx="25" cy="21" r="3.2" fill="#DDA142" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M20.5 29 C20.5 26 29.5 26 29.5 29" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+              </span>
+            </div>
+          </div>
+
+          <div class="donate-ledger-head">
+            <h2 class="donate-card-title" style="margin:0;">${DL('Rincian Donasi Masuk', 'Incoming Donation Ledger')}</h2>
+            <span class="donate-update-badge">${DL('UPDATE BERKALA', 'UPDATED REGULARLY')}</span>
+          </div>
+          ${
+            donations.length === 0
+              ? `<p style="color:var(--text-muted);margin:10px 0;">${DL('Belum ada catatan donasi masuk yang ditampilkan.', 'No recorded donations displayed yet.')}</p>`
+              : `<div class="table-wrap donate-table-wrap">
+                   <table class="data-table donate-table">
+                     <thead>
+                       <tr>
+                         <th>${DL('TANGGAL', 'DATE')}</th>
+                         <th>${DL('DONATUR', 'DONOR')}</th>
+                         <th>${DL('NOMINAL', 'AMOUNT')}</th>
+                         <th>${DL('KETERANGAN', 'NOTE')}</th>
+                       </tr>
+                     </thead>
+                     <tbody>
+                       ${donations
+                         .map(
+                           (d) => `
+                         <tr>
+                           <td data-label="${DL('Tanggal', 'Date')}" style="font-family:var(--font-mono);white-space:nowrap;">${esc(d.donation_date)}</td>
+                           <td data-label="${DL('Donatur', 'Donor')}"><strong>${esc(d.donor_name)}</strong></td>
+                           <td data-label="${DL('Nominal', 'Amount')}" style="font-family:var(--font-mono);font-weight:700;color:var(--accent);white-space:nowrap;">${formatRp(d.amount)}</td>
+                           <td data-label="${DL('Keterangan', 'Note')}">${esc(d.note || '—')}</td>
+                         </tr>
+                       `
+                         )
+                         .join('')}
+                     </tbody>
+                   </table>
+                   <div class="donate-table-footnote">
+                     ${DL('Menampilkan seluruh donasi masuk. Pembaruan oleh Admin Master.', 'Showing all incoming donations. Maintained transparently by Master Admin.')}
+                   </div>
+                 </div>`
+          }
+          <p class="donate-closing-note">
+            ${DL('Satu rupiah pun sangat berarti untuk menjaga rak-rak buku jalanan tetap terbuka dan gratis.', 'Every single contribution helps keep our street library shelves open, independent, and free.')}
+          </p>
+        </div>
+      </div>
+    </div>
+  `;
+
+  animatePageCards(main, '.donate-hero-frame, .donate-qris-card, .donate-ledger-card, .donate-kpi-box');
+}
+
 initScrollProgressBar();
+initFooterMascot();
 updateThemeIcons();
 api.getBranding().then(applySiteBranding).catch(() => {});
 hydrateFooterStats();
+initBackgroundMusic();
 
 window.addEventListener('popstate', route);
 route();

@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { t } from './i18n.js';
+import { getLang, t } from './i18n.js';
 import {
   getReaderPrefs,
   getReadingProgress,
@@ -77,7 +77,11 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
     zoom: 1.0,
     muted: isFlipSoundMuted(),
     autoPlaying: false,
-    autoPlayTimer: null,
+    autoplaySec: Math.max(1, Math.min(600, Number(prefs.autoplaySec) || 15)),
+    autoPlayDeadline: 0,
+    autoPlayRaf: 0,
+    autoFlipGuardTimer: null,
+    isAutoFlipping: false,
     speaking: false,
     ttsRate: Number(prefs.ttsRate) || 1.0,
     showThumbs: false,
@@ -118,7 +122,26 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
             ${state.layoutMode === 'spread' ? ICONS.spread : ICONS.single}
             <span class="fb-layout-text">${state.layoutMode === 'spread' ? '2 Hal' : '1 Hal'}</span>
           </button>
-          <button type="button" class="fb-tool-btn" id="fb-autoplay" data-tip="Putar Otomatis" aria-label="Auto-Play">${ICONS.play}</button>
+          <div class="fb-autoplay-group" id="fb-autoplay-group">
+            <button type="button" class="fb-tool-btn fb-autoplay-playbtn" id="fb-autoplay" data-tip="${getLang() === 'en' ? `Auto-Play (${state.autoplaySec}s)` : `Putar Otomatis (${state.autoplaySec}d)`}" aria-label="Auto-Play">${ICONS.play}<span class="fb-ap-sec-badge" id="fb-ap-sec-badge">${state.autoplaySec}s</span></button>
+            <button type="button" class="fb-tool-btn fb-autoplay-cfgbtn" id="fb-autoplay-cfg" data-tip="${getLang() === 'en' ? 'Set Autoplay Interval' : 'Atur Durasi Autoplay'}" aria-expanded="false" aria-controls="fb-autoplay-popover">▾</button>
+            <div class="fb-autoplay-popover hidden" id="fb-autoplay-popover" role="dialog" aria-label="${getLang() === 'en' ? 'Flipbook Autoplay Interval' : 'Durasi Autoplay Flipbook'}">
+              <div class="fb-ap-pop-title">${getLang() === 'en' ? 'Autoplay Interval' : 'Interval Autoplay'}</div>
+              <div class="fb-ap-presets">
+                ${[1, 15, 30, 45, 60]
+                  .map(
+                    (sec) =>
+                      `<button type="button" class="fb-ap-preset ${state.autoplaySec === sec ? 'active' : ''}" data-ap-sec="${sec}">${sec}s</button>`
+                  )
+                  .join('')}
+              </div>
+              <div class="fb-ap-custom-row">
+                <input type="number" id="fb-ap-custom" class="fb-ap-custom-input" min="1" max="600" value="${state.autoplaySec}" aria-label="${getLang() === 'en' ? 'Custom interval (seconds)' : 'Durasi custom (detik)'}">
+                <span class="fb-ap-custom-unit">${getLang() === 'en' ? 'sec' : 'detik'}</span>
+                <button type="button" class="fb-ap-apply-btn" id="fb-ap-apply">${getLang() === 'en' ? 'Apply' : 'Atur'}</button>
+              </div>
+            </div>
+          </div>
           <button type="button" class="fb-tool-btn" id="fb-first" data-tip="Halaman Pertama" aria-label="Halaman Pertama">${ICONS.first}</button>
           <button type="button" class="fb-tool-btn" id="fb-prev" data-tip="${esc(t('readerPrev'))} (←)" aria-label="${esc(t('readerPrev'))}">${ICONS.prev}</button>
           <button type="button" class="fb-tool-btn" id="fb-next" data-tip="${esc(t('readerNext'))} (→)" aria-label="${esc(t('readerNext'))}">${ICONS.next}</button>
@@ -164,6 +187,17 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
         </button>
       </div>
 
+      <!-- Floating Autoplay Progress & Countdown Strip -->
+      <div class="fb-autoplay-status hidden" id="fb-autoplay-status">
+        <div class="fb-ap-status-row">
+          <span class="fb-ap-status-text" id="fb-ap-status-text">Autoplay • ${state.autoplaySec}s</span>
+          <button type="button" class="fb-pill-btn fb-ap-pause-pill" id="fb-ap-status-pause">⏸ ${getLang() === 'en' ? 'Pause' : 'Jeda'}</button>
+        </div>
+        <div class="fb-ap-progress-track">
+          <div class="fb-ap-progress-fill" id="fb-ap-progress-fill"></div>
+        </div>
+      </div>
+
       <!-- Floating Read Aloud Status Pill -->
       <div class="fb-tts-pill hidden" id="fb-tts-pill">
         <span id="fb-tts-status">Membacakan...</span>
@@ -199,6 +233,13 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
   const layoutBtn = document.getElementById('fb-layout-toggle');
   const muteBtn = document.getElementById('fb-mute');
   const autoPlayBtn = document.getElementById('fb-autoplay');
+  const autoPlayCfgBtn = document.getElementById('fb-autoplay-cfg');
+  const autoPlayPopover = document.getElementById('fb-autoplay-popover');
+  const autoPlaySecBadge = document.getElementById('fb-ap-sec-badge');
+  const autoPlayCustomInput = document.getElementById('fb-ap-custom');
+  const autoPlayStatus = document.getElementById('fb-autoplay-status');
+  const autoPlayStatusText = document.getElementById('fb-ap-status-text');
+  const autoPlayProgressFill = document.getElementById('fb-ap-progress-fill');
   const fsBtn = document.getElementById('fb-fullscreen');
   const ttsBtn = document.getElementById('fb-tts');
   const ttsPill = document.getElementById('fb-tts-pill');
@@ -313,15 +354,83 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
     saveReadingProgress(book, info.firstPage, state.totalPages);
   }
 
-  function stopAutoPlay() {
-    state.autoPlaying = false;
-    if (state.autoPlayTimer) {
-      clearInterval(state.autoPlayTimer);
-      state.autoPlayTimer = null;
+  function setAutoPlayPopover(open) {
+    if (!autoPlayPopover || !autoPlayCfgBtn) return;
+    autoPlayPopover.classList.toggle('hidden', !open);
+    autoPlayCfgBtn.setAttribute('aria-expanded', String(open));
+    const g = window.gsap;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (open && g && !reduce) {
+      g.fromTo(autoPlayPopover, { y: -6, opacity: 0 }, { y: 0, opacity: 1, duration: 0.18, ease: 'power2.out', clearProps: 'transform,opacity' });
     }
+  }
+
+  function updateAutoPlayInterval(sec) {
+    const clean = Math.max(1, Math.min(600, Math.round(Number(sec) || 15)));
+    state.autoplaySec = clean;
+    saveReaderPrefs({ autoplaySec: clean });
+    if (autoPlaySecBadge) autoPlaySecBadge.textContent = `${clean}s`;
+    if (autoPlayCustomInput) autoPlayCustomInput.value = String(clean);
+    autoPlayBtn.dataset.tip = getLang() === 'en' ? `Auto-Play (${clean}s)` : `Putar Otomatis (${clean}d)`;
+    autoPlayPopover?.querySelectorAll('[data-ap-sec]').forEach((b) => {
+      b.classList.toggle('active', Number(b.getAttribute('data-ap-sec')) === clean);
+    });
+    if (state.autoPlaying) {
+      state.autoPlayDeadline = performance.now() + clean * 1000;
+    }
+  }
+
+  function stopAutoPlay(silent = false) {
+    const wasPlaying = state.autoPlaying;
+    state.autoPlaying = false;
+    state.isAutoFlipping = false;
+    if (state.autoPlayRaf) {
+      cancelAnimationFrame(state.autoPlayRaf);
+      state.autoPlayRaf = 0;
+    }
+    clearTimeout(state.autoFlipGuardTimer);
     autoPlayBtn.classList.remove('active');
-    autoPlayBtn.innerHTML = ICONS.play;
-    autoPlayBtn.title = 'Auto-Play';
+    autoPlayBtn.innerHTML = `${ICONS.play}<span class="fb-ap-sec-badge" id="fb-ap-sec-badge">${state.autoplaySec}s</span>`;
+    autoPlayBtn.title = `Auto-Play (${state.autoplaySec}s)`;
+    autoPlayStatus?.classList.add('hidden');
+    if (autoPlayProgressFill) autoPlayProgressFill.style.width = '0%';
+    if (wasPlaying && !silent) {
+      // keep clean non-noisy UX
+    }
+  }
+
+  function runAutoPlayFrame(now) {
+    if (state.destroyed || !state.autoPlaying) return;
+    const totalMs = state.autoplaySec * 1000;
+    const remainMs = Math.max(0, state.autoPlayDeadline - now);
+    const pct = Math.min(100, Math.max(0, ((totalMs - remainMs) / totalMs) * 100));
+    const remSec = Math.max(1, Math.ceil(remainMs / 1000));
+
+    if (autoPlayProgressFill) autoPlayProgressFill.style.width = `${pct.toFixed(1)}%`;
+    if (autoPlayStatusText) {
+      const info = getSpreadInfo();
+      autoPlayStatusText.textContent =
+        getLang() === 'en'
+          ? `Autoplay (${state.autoplaySec}s) • Page ${info.firstPage}/${state.totalPages} • Next in ${remSec}s`
+          : `Autoplay (${state.autoplaySec}s) • Hal. ${info.firstPage}/${state.totalPages} • Lanjut dlm ${remSec}s`;
+    }
+
+    if (remainMs <= 0) {
+      if (document.getElementById('fb-next')?.disabled) {
+        stopAutoPlay();
+        showToast(getLang() === 'en' ? 'Auto-Play finished on the last page.' : 'Auto-Play selesai di halaman terakhir.');
+        return;
+      }
+      state.isAutoFlipping = true;
+      clearTimeout(state.autoFlipGuardTimer);
+      flipNextPage();
+      state.autoFlipGuardTimer = setTimeout(() => {
+        state.isAutoFlipping = false;
+      }, 950);
+      state.autoPlayDeadline = performance.now() + state.autoplaySec * 1000;
+    }
+
+    state.autoPlayRaf = requestAnimationFrame(runAutoPlayFrame);
   }
 
   function toggleAutoPlay() {
@@ -329,25 +438,24 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
       stopAutoPlay();
       return;
     }
+    if (document.getElementById('fb-next')?.disabled) {
+      showToast(getLang() === 'en' ? 'Already on the last page.' : 'Sudah berada di halaman terakhir.');
+      return;
+    }
+    setAutoPlayPopover(false);
     if (state.showThumbs) toggleThumbnails(false);
     state.autoPlaying = true;
+    state.autoPlayDeadline = performance.now() + state.autoplaySec * 1000;
     autoPlayBtn.classList.add('active');
-    autoPlayBtn.innerHTML = ICONS.pause;
-    autoPlayBtn.title = 'Hentikan Auto-Play';
-    showToast('Auto-Play aktif — halaman dibalik otomatis.');
-
-    state.autoPlayTimer = setInterval(() => {
-      if (state.destroyed || !state.autoPlaying) {
-        stopAutoPlay();
-        return;
-      }
-      if (document.getElementById('fb-next')?.disabled) {
-        stopAutoPlay();
-        showToast('Auto-Play selesai di halaman terakhir.');
-        return;
-      }
-      flipNextPage();
-    }, 3600);
+    autoPlayBtn.innerHTML = `${ICONS.pause}<span class="fb-ap-sec-badge" id="fb-ap-sec-badge">${state.autoplaySec}s</span>`;
+    autoPlayBtn.title = getLang() === 'en' ? 'Stop Auto-Play' : 'Hentikan Auto-Play';
+    autoPlayStatus?.classList.remove('hidden');
+    showToast(
+      getLang() === 'en'
+        ? `Auto-Play active (${state.autoplaySec} sec/page).`
+        : `Auto-Play aktif (${state.autoplaySec} detik/halaman).`
+    );
+    state.autoPlayRaf = requestAnimationFrame(runAutoPlayFrame);
   }
 
   // Read Aloud (Web Speech API)
@@ -627,6 +735,10 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
     pageFlip.on('flip', (e) => {
       if (state.destroyed) return;
       state.currentIndex = Number(e.data) || 0;
+      if (state.autoPlaying && !state.isAutoFlipping) {
+        stopAutoPlay();
+        showToast('Auto-Play dijeda karena halaman dipindah manual.');
+      }
       if (state.readyForSound) {
         playPageFlipSound();
         trackReaderOnce();
@@ -790,6 +902,51 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
   });
 
   autoPlayBtn.addEventListener('click', toggleAutoPlay);
+  autoPlayCfgBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isHidden = autoPlayPopover?.classList.contains('hidden');
+    setAutoPlayPopover(Boolean(isHidden));
+  });
+  autoPlayPopover?.addEventListener('click', (e) => e.stopPropagation());
+  autoPlayPopover?.querySelectorAll('[data-ap-sec]').forEach((presetBtn) => {
+    presetBtn.addEventListener('click', () => {
+      updateAutoPlayInterval(Number(presetBtn.getAttribute('data-ap-sec')));
+      setAutoPlayPopover(false);
+      showToast(
+        getLang() === 'en'
+          ? `Auto-Play interval set to ${state.autoplaySec} sec.`
+          : `Interval Auto-Play diatur ke ${state.autoplaySec} detik.`
+      );
+    });
+  });
+  document.getElementById('fb-ap-apply')?.addEventListener('click', () => {
+    updateAutoPlayInterval(Number(autoPlayCustomInput?.value || 15));
+    setAutoPlayPopover(false);
+    showToast(
+      getLang() === 'en'
+        ? `Custom Auto-Play interval set to ${state.autoplaySec} sec.`
+        : `Interval Auto-Play custom diatur ke ${state.autoplaySec} detik.`
+    );
+  });
+  autoPlayCustomInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      updateAutoPlayInterval(Number(autoPlayCustomInput.value || 15));
+      setAutoPlayPopover(false);
+      showToast(
+        getLang() === 'en'
+          ? `Custom Auto-Play interval set to ${state.autoplaySec} sec.`
+          : `Interval Auto-Play custom diatur ke ${state.autoplaySec} detik.`
+      );
+    }
+  });
+  document.getElementById('fb-ap-status-pause')?.addEventListener('click', () => stopAutoPlay());
+  const onDocClickCloseAp = () => setAutoPlayPopover(false);
+  const onVisChangeAp = () => {
+    if (document.hidden && state.autoPlaying) stopAutoPlay();
+  };
+  document.addEventListener('click', onDocClickCloseAp);
+  document.addEventListener('visibilitychange', onVisChangeAp);
   document.getElementById('fb-first').addEventListener('click', () => {
     stopAutoPlay();
     goToPageIndex(0);
@@ -941,6 +1098,8 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
     clearTimeout(state.resizeTimer);
     if (state.thumbObserver) state.thumbObserver.disconnect();
     document.removeEventListener('fullscreenchange', onFullscreenChange);
+    document.removeEventListener('click', onDocClickCloseAp);
+    document.removeEventListener('visibilitychange', onVisChangeAp);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onWindowResize);
     if (document.fullscreenElement === shell) {

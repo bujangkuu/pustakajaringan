@@ -18,7 +18,7 @@ export function initSchema() {
       slug TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
       name_en TEXT NOT NULL,
-      type TEXT NOT NULL DEFAULT 'book' CHECK(type IN ('book', 'film')),
+      type TEXT NOT NULL DEFAULT 'book' CHECK(type IN ('book', 'film', 'sketch')),
       sort_order INTEGER NOT NULL DEFAULT 0,
       description TEXT DEFAULT '',
       description_en TEXT DEFAULT '',
@@ -148,6 +148,57 @@ export function initSchema() {
       created_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS sketches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      artist TEXT DEFAULT '',
+      category_id INTEGER,
+      image_path TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'publik' CHECK(status IN ('draft', 'publik', 'tersembunyi')),
+      views INTEGER NOT NULL DEFAULT 0,
+      downloads INTEGER NOT NULL DEFAULT 0,
+      uploaded_by TEXT DEFAULT '',
+      created_by INTEGER,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL,
+      FOREIGN KEY (created_by) REFERENCES admins(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS donations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      donor_name TEXT NOT NULL,
+      amount INTEGER NOT NULL DEFAULT 0,
+      donation_date TEXT NOT NULL DEFAULT (date('now')),
+      note TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS music_tracks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      artist TEXT DEFAULT '',
+      file_path TEXT NOT NULL,
+      file_size INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS collective_photos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+      image_path TEXT NOT NULL,
+      caption TEXT DEFAULT '',
+      event_date TEXT DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_archived INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
     -- Composite Performance Indexes for Catalog, Popular Sort, Collectives & Audit Log
     CREATE INDEX IF NOT EXISTS idx_books_status_created ON books(status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_books_status_views ON books(status, views DESC);
@@ -157,8 +208,38 @@ export function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_films_status_views ON films(status, views DESC);
     CREATE INDEX IF NOT EXISTS idx_films_status_cat ON films(status, category_id);
     CREATE INDEX IF NOT EXISTS idx_films_status_uploader ON films(status, uploaded_by);
+    CREATE INDEX IF NOT EXISTS idx_sketches_status_created ON sketches(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sketches_status_cat ON sketches(status, category_id);
+    CREATE INDEX IF NOT EXISTS idx_sketches_status_uploader ON sketches(status, uploaded_by);
+    CREATE INDEX IF NOT EXISTS idx_collective_photos_admin_order ON collective_photos(admin_id, is_archived, sort_order ASC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
   `);
+
+  // Non-destructive migration: widen categories.type CHECK constraint to support 'sketch'
+  const catSchemaRow = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='categories'").get();
+  if (catSchemaRow?.sql && !catSchemaRow.sql.includes("'sketch'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec(`
+      BEGIN;
+      CREATE TABLE categories_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        name_en TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'book' CHECK(type IN ('book', 'film', 'sketch')),
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        description TEXT DEFAULT '',
+        description_en TEXT DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now'))
+      );
+      INSERT INTO categories_new (id, slug, name, name_en, type, sort_order, description, description_en, created_at)
+      SELECT id, slug, name, name_en, type, COALESCE(sort_order, 0), COALESCE(description, ''), COALESCE(description_en, ''), created_at FROM categories;
+      DROP TABLE categories;
+      ALTER TABLE categories_new RENAME TO categories;
+      COMMIT;
+    `);
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
 
   // Non-destructive migrations for existing databases
   if (!hasColumn('categories', 'type')) {
@@ -187,6 +268,9 @@ export function initSchema() {
   }
   if (!hasColumn('admins', 'threads_url')) {
     db.exec(`ALTER TABLE admins ADD COLUMN threads_url TEXT DEFAULT ''`);
+  }
+  if (!hasColumn('admins', 'featured_order_json')) {
+    db.exec(`ALTER TABLE admins ADD COLUMN featured_order_json TEXT DEFAULT '[]'`);
   }
   if (!hasColumn('books', 'uploaded_by')) {
     db.exec(`ALTER TABLE books ADD COLUMN uploaded_by TEXT DEFAULT ''`);
@@ -372,6 +456,48 @@ export function initSchema() {
   db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('home_films_limit', '4')`).run();
   db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('home_featured_film_ids', '[]')`).run();
   db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('home_default_sort', 'newest')`).run();
+  db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('auth_enabled', '1')`).run();
+  db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('music_enabled', '1')`).run();
+  db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('donate_qris_image', '')`).run();
+  db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('donate_title', 'Dukung Pustaka Jaringan')`).run();
+  db.prepare(`INSERT OR IGNORE INTO settings (key, value) VALUES ('donate_title_en', 'Support Pustaka Jaringan')`).run();
+  db.prepare(
+    `INSERT OR IGNORE INTO settings (key, value) VALUES ('donate_desc', 'Donasi kolektif digunakan secara transparan untuk biaya server, digitalisasi arsip perpustakaan jalanan, dan pengadaan bahan bacaan terbuka.')`
+  ).run();
+  db.prepare(
+    `INSERT OR IGNORE INTO settings (key, value) VALUES ('donate_desc_en', 'Collective donations transparently fund server infrastructure, street library digitization, and open-access reading materials.')`
+  ).run();
+  db.prepare(
+    `INSERT OR IGNORE INTO settings (key, value) VALUES ('donate_qris_note', 'Pindai kode QRIS di atas melalui aplikasi e-wallet atau mobile banking pilihan Anda.')`
+  ).run();
+  db.prepare(
+    `INSERT OR IGNORE INTO settings (key, value) VALUES ('donate_qris_note_en', 'Scan the QRIS code above using any Indonesian mobile banking or e-wallet app, or download the QRIS image.')`
+  ).run();
+
+  // Seed default Sketsa Mewarnai categories if none exist yet
+  const sketchCatCount = db.prepare("SELECT COUNT(*) AS c FROM categories WHERE type = 'sketch'").get().c;
+  if (sketchCatCount === 0) {
+    const insCat = db.prepare(`
+      INSERT OR IGNORE INTO categories (slug, name, name_en, type, sort_order, description, description_en)
+      VALUES (?, ?, ?, 'sketch', ?, ?, ?)
+    `);
+    insCat.run(
+      'hewan-alam-sketch',
+      'Hewan & Alam',
+      'Animals & Nature',
+      1,
+      'Sketsa garis JPG bertema fauna, pepohonan, dan lingkungan untuk aktivitas mewarnai anak.',
+      'JPG line-art sketches featuring animals and nature for kids coloring.'
+    );
+    insCat.run(
+      'perpustakaan-baca-sketch',
+      'Perpustakaan & Literasi',
+      'Library & Literacy',
+      2,
+      'Sketsa buku, rak baca, dan lapak literasi jalanan siap cetak & mewarnai.',
+      'Printable coloring sketches of books, reading spaces, and street libraries.'
+    );
+  }
 
   // Rebrand existing default settings from legacy "Arsip Bawah Tanah" to "Pustaka Jaringan"
   db.prepare(`UPDATE settings SET value = 'Pustaka Jaringan' WHERE key IN ('site_name', 'footer_brand') AND value = 'Arsip Bawah Tanah'`).run();
@@ -414,6 +540,19 @@ export function uniqueFilmSlug(title, excludeId = null) {
     const row = excludeId
       ? db.prepare('SELECT id FROM films WHERE slug = ? AND id != ?').get(candidate, excludeId)
       : db.prepare('SELECT id FROM films WHERE slug = ?').get(candidate);
+    if (!row) return candidate;
+    candidate = `${base}-${counter++}`;
+  }
+}
+
+export function uniqueSketchSlug(title, excludeId = null) {
+  const base = slugify(title);
+  let candidate = base;
+  let counter = 2;
+  while (true) {
+    const row = excludeId
+      ? db.prepare('SELECT id FROM sketches WHERE slug = ? AND id != ?').get(candidate, excludeId)
+      : db.prepare('SELECT id FROM sketches WHERE slug = ?').get(candidate);
     if (!row) return candidate;
     candidate = `${base}-${counter++}`;
   }

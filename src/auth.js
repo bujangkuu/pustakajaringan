@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { db } from './db.js';
+import { db, getSetting } from './db.js';
 import { CONFIG } from './config.js';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -131,7 +131,7 @@ export function setSessionCookie(res, token) {
   res.cookie(CONFIG.COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: CONFIG.NODE_ENV === 'production',
+    secure: CONFIG.COOKIE_SECURE,
     maxAge: CONFIG.SESSION_TTL_MS,
     path: '/',
   });
@@ -141,22 +141,27 @@ export function clearSessionCookie(res) {
   res.clearCookie(CONFIG.COOKIE_NAME, { path: '/' });
 }
 
+export function isAuthEnabled() {
+  return getSetting('auth_enabled', '1') !== '0';
+}
+
 export function requireAdmin(req, res, next) {
   const token = req.cookies?.[CONFIG.COOKIE_NAME];
   const session = getSession(token);
-  if (!session || session.pending_2fa) {
-    return res.status(401).json({ error: 'Autentikasi admin diperlukan.' });
+  if (session && !session.pending_2fa) {
+    req.admin = {
+      id: session.admin_id,
+      email: session.email,
+      name: session.name,
+      role: session.role === 'master' ? 'master' : 'child',
+      is_active: Boolean(session.is_active),
+      avatar_path: session.avatar_path || '',
+      totp_enabled: Boolean(session.totp_enabled),
+    };
+    return next();
   }
-  req.admin = {
-    id: session.admin_id,
-    email: session.email,
-    name: session.name,
-    role: session.role === 'master' ? 'master' : 'child',
-    is_active: Boolean(session.is_active),
-    avatar_path: session.avatar_path || '',
-    totp_enabled: Boolean(session.totp_enabled),
-  };
-  next();
+
+  return res.status(401).json({ error: 'Autentikasi admin diperlukan.' });
 }
 
 export function requireMaster(req, res, next) {
