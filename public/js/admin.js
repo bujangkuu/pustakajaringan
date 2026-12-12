@@ -2877,12 +2877,22 @@ export async function mountAdmin(container, { navigate, showToast }) {
               <input name="name" class="text-input" required placeholder="Contoh: Ekologi Politik / Sketsa Hewan">
             </div>
             <div class="form-group">
-              <label>Nama Kategori (Inggris)</label>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                <label style="margin:0;">Nama Kategori (Inggris)</label>
+                <button type="button" class="btn btn-sm" id="cat-auto-translate-btn" style="padding:4px 10px;font-size:0.72rem;">🌐 Terjemahkan Otomatis (ID → EN)</button>
+              </div>
               <input name="name_en" class="text-input" placeholder="Contoh: Political Ecology / Animal Sketches">
             </div>
             <div class="form-group">
-              <label>Deskripsi</label>
-              <textarea name="description" class="textarea-input" rows="2"></textarea>
+              <label>Deskripsi (Indonesia)</label>
+              <textarea name="description" class="textarea-input" rows="2" placeholder="Contoh: Bahas tentang seputar Agama"></textarea>
+            </div>
+            <div class="form-group">
+              <label>Deskripsi (Inggris)</label>
+              <textarea name="description_en" class="textarea-input" rows="2" placeholder="Contoh: Discussions and archives about religion"></textarea>
+              <small style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.72rem;">
+                Isi manual atau klik <strong>Terjemahkan Otomatis (ID → EN)</strong> di atas agar tampil dalam bahasa Inggris di /koleksi mode EN.
+              </small>
             </div>
             <div style="display:flex;gap:8px;">
               <button type="submit" class="btn btn-primary" id="cat-submit-btn">Simpan Kategori</button>
@@ -2902,6 +2912,35 @@ export async function mountAdmin(container, { navigate, showToast }) {
     const form = document.getElementById('create-cat-form');
     const cancelBtn = document.getElementById('cat-cancel-edit');
     const heading = document.getElementById('cat-form-heading');
+    const autoTranslateBtn = document.getElementById('cat-auto-translate-btn');
+
+    if (autoTranslateBtn) {
+      autoTranslateBtn.addEventListener('click', async () => {
+        const nameId = form.elements.name.value.trim();
+        const descId = form.elements.description.value.trim();
+        if (!nameId && !descId) {
+          showToast('Isi Nama Kategori atau Deskripsi (Indonesia) terlebih dahulu.');
+          return;
+        }
+        const origLabel = autoTranslateBtn.textContent;
+        autoTranslateBtn.disabled = true;
+        autoTranslateBtn.textContent = '⏳ Menerjemahkan...';
+        try {
+          const [nameRes, descRes] = await Promise.all([
+            nameId ? api.adminTranslate(nameId, 'id', 'en') : Promise.resolve({ translated: '' }),
+            descId ? api.adminTranslate(descId, 'id', 'en') : Promise.resolve({ translated: '' }),
+          ]);
+          if (nameRes?.translated) form.elements.name_en.value = nameRes.translated;
+          if (descRes?.translated) form.elements.description_en.value = descRes.translated;
+          showToast('Terjemahan otomatis (ID → EN) berhasil! Silakan tinjau lalu klik Simpan Kategori.');
+        } catch (err) {
+          showToast(err.message || 'Gagal menerjemahkan otomatis.');
+        } finally {
+          autoTranslateBtn.disabled = false;
+          autoTranslateBtn.textContent = origLabel;
+        }
+      });
+    }
 
     function syncGroupRowStates(groupType, markDirty = true) {
       const tbody = host.querySelector(`.cat-sortable-list[data-group="${groupType}"]`);
@@ -3041,6 +3080,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
         form.elements.name.value = cat.name || '';
         form.elements.name_en.value = cat.name_en || '';
         form.elements.description.value = cat.description || '';
+        form.elements.description_en.value = cat.description_en || '';
         heading.textContent = `Edit Kategori: ${cat.name}`;
         cancelBtn.classList.remove('hidden');
       });
@@ -3062,6 +3102,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
         name: fd.get('name'),
         name_en: fd.get('name_en') || fd.get('name'),
         description: fd.get('description'),
+        description_en: fd.get('description_en') || '',
       };
       try {
         if (editId) {

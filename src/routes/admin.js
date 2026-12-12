@@ -1748,6 +1748,48 @@ router.delete('/categories/:id', requireAdmin, requireMaster, (req, res) => {
   res.json({ ok: true });
 });
 
+// Helper: Server-side ID <-> EN auto-translate for CMS categories (no API key required)
+router.post('/translate', requireAdmin, requireMaster, async (req, res) => {
+  const text = String(req.body?.text || '').trim().slice(0, 500);
+  const from = req.body?.from === 'en' ? 'en' : 'id';
+  const to = req.body?.to === 'id' ? 'id' : 'en';
+  if (!text) return res.json({ ok: true, translated: '' });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    // Primary: Google Translate public web endpoint (no key)
+    const gUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${from}&tl=${to}&dt=t&q=${encodeURIComponent(text)}`;
+    const gRes = await fetch(gUrl, { signal: controller.signal });
+    if (gRes.ok) {
+      const data = await gRes.json();
+      const translated = Array.isArray(data?.[0])
+        ? data[0].map((part) => (Array.isArray(part) ? String(part[0] || '') : '')).join('').trim()
+        : '';
+      if (translated) {
+        return res.json({ ok: true, translated, provider: 'google' });
+      }
+    }
+
+    // Fallback: MyMemory API (free tier, no key)
+    const mUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${from}|${to}`;
+    const mRes = await fetch(mUrl, { signal: controller.signal });
+    if (mRes.ok) {
+      const mData = await mRes.json();
+      const translated = String(mData?.responseData?.translatedText || '').trim();
+      if (translated && mData?.responseStatus === 200) {
+        return res.json({ ok: true, translated, provider: 'mymemory' });
+      }
+    }
+
+    return res.status(502).json({ error: 'Layanan terjemahan otomatis sedang tidak tersedia. Silakan isi terjemahan secara manual.' });
+  } catch (err) {
+    return res.status(502).json({ error: 'Gagal menghubungi layanan terjemahan otomatis. Silakan isi secara manual.' });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 // ==========================================
 // SKETSA MEWARNAI (COLORING SKETCHES JPG) MANAGEMENT
 // ==========================================

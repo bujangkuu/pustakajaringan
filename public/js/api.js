@@ -162,6 +162,8 @@ export const api = {
   adminReorderCategories: (ids) =>
     request('/api/admin/categories/reorder', { method: 'PUT', body: JSON.stringify({ ids }) }),
   adminDeleteCategory: (id) => request(`/api/admin/categories/${id}`, { method: 'DELETE' }),
+  adminTranslate: (text, from = 'id', to = 'en') =>
+    request('/api/admin/translate', { method: 'POST', body: JSON.stringify({ text, from, to }) }),
   adminAccounts: () => request('/api/admin/accounts'),
   adminCreateAccount: (payload) =>
     request('/api/admin/accounts', { method: 'POST', body: JSON.stringify(payload) }),
