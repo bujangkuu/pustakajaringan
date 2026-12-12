@@ -172,7 +172,17 @@ function createUploadMiddleware(maxMbLimit = 50) {
     fileFilter: (_req, file, cb) => {
       if (file.fieldname === 'bookFile') {
         const ext = path.extname(file.originalname || '').toLowerCase();
-        if (ext === '.pdf' || ext === '.epub' || file.mimetype === 'application/pdf' || file.mimetype === 'application/epub+zip') {
+        const mime = String(file.mimetype || '').toLowerCase();
+        if (
+          ext === '.pdf' ||
+          ext === '.epub' ||
+          mime === 'application/pdf' ||
+          mime === 'application/x-pdf' ||
+          mime === 'application/epub+zip' ||
+          mime === 'application/octet-stream' ||
+          mime === ''
+        ) {
+          // Strict magic bytes check (%PDF- / EPUB ZIP) runs immediately after in handleUpload
           return cb(null, true);
         }
         return cb(new Error('Format buku harus PDF atau EPUB.'));

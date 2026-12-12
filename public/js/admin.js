@@ -295,14 +295,43 @@ async function extractPdfFirstPageCoverFromUrl(pdfUrl) {
 async function materializeFileForUpload(file) {
   if (!file) return null;
   const buf = await file.arrayBuffer();
-  const safeType =
-    file.type ||
-    (/\.pdf$/i.test(file.name || '')
+  const header = new Uint8Array(buf.slice(0, 8));
+  const isPdfMagic =
+    header.length >= 5 &&
+    header[0] === 0x25 && // %
+    header[1] === 0x50 && // P
+    header[2] === 0x44 && // D
+    header[3] === 0x46 && // F
+    header[4] === 0x2d;   // -
+  const isZipMagic =
+    header.length >= 4 &&
+    header[0] === 0x50 && // P
+    header[1] === 0x4b && // K
+    header[2] === 0x03 &&
+    header[3] === 0x04;
+
+  let safeName = file.name || 'upload.bin';
+  let safeType = file.type || '';
+
+  if (isPdfMagic) {
+    safeType = 'application/pdf';
+    if (!/\.pdf$/i.test(safeName)) {
+      safeName = `${safeName.replace(/\.+$/, '')}.pdf`;
+    }
+  } else if (isZipMagic && (/\.epub$/i.test(safeName) || /epub/i.test(safeType))) {
+    safeType = 'application/epub+zip';
+    if (!/\.epub$/i.test(safeName)) {
+      safeName = `${safeName.replace(/\.+$/, '')}.epub`;
+    }
+  } else if (!safeType) {
+    safeType = /\.pdf$/i.test(safeName)
       ? 'application/pdf'
-      : /\.epub$/i.test(file.name || '')
+      : /\.epub$/i.test(safeName)
       ? 'application/epub+zip'
-      : 'application/octet-stream');
-  return new File([buf], file.name || 'upload.bin', {
+      : 'application/octet-stream';
+  }
+
+  return new File([buf], safeName, {
     type: safeType,
     lastModified: file.lastModified || Date.now(),
   });
