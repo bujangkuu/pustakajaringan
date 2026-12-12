@@ -5,15 +5,39 @@ async function request(url, options = {}) {
     ...(options.headers || {}),
   };
 
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    ...options,
-    headers,
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      credentials: 'same-origin',
+      ...options,
+      headers,
+    });
+  } catch (networkErr) {
+    console.error('[API] Network/fetch error:', url, networkErr);
+    const rawMsg = String(networkErr?.message || '');
+    const isNetworkFail =
+      networkErr?.name === 'TypeError' ||
+      /failed to fetch|networkerror|load failed/i.test(rawMsg);
+    const friendlyMsg = isFormData && isNetworkFail
+      ? 'Gagal mengunggah berkas ke server (koneksi terputus atau berkas cloud/Google Drive tidak bisa dibaca browser). Pastikan file sudah diunduh ke penyimpanan lokal perangkat, cek ukuran file & koneksi internet, lalu coba unggah kembali.'
+      : isNetworkFail
+      ? 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.'
+      : rawMsg || 'Terjadi kesalahan jaringan saat menghubungi server.';
+    const err = new Error(friendlyMsg);
+    err.cause = networkErr;
+    err.isNetworkError = isNetworkFail;
+    throw err;
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.error || `Permintaan gagal (${res.status})`);
+    let fallbackMsg = `Permintaan gagal (${res.status})`;
+    if (res.status === 413) {
+      fallbackMsg = 'Ukuran berkas terlalu besar untuk diunggah (batas server terlampaui). Kompres atau perkecil file terlebih dahulu.';
+    } else if (res.status === 502 || res.status === 504) {
+      fallbackMsg = `Server sedang sibuk atau waktu tunggu habis (${res.status}). Silakan coba lagi beberapa saat.`;
+    }
+    const err = new Error(data.error || fallbackMsg);
     err.status = res.status;
     err.data = data;
     throw err;

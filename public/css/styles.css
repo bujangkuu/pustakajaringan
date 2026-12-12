@@ -10527,6 +10527,30 @@ body {
   max-width: 100%;
 }
 
+@media (max-width: 640px) {
+  .admin-cover-preview-wrap {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .admin-cover-preview-wrap > div:last-child {
+    flex: none !important;
+    width: 100%;
+  }
+
+  .panel-card .btn {
+    white-space: normal;
+    text-align: center;
+    max-width: 100%;
+    overflow-wrap: break-word;
+    line-height: 1.35;
+  }
+
+  #toggle-global-music-btn {
+    width: 100%;
+  }
+}
+
 .admin-cover-preview-frame {
   width: 92px;
   aspect-ratio: 7 / 10;
@@ -10637,6 +10661,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .collective-control-row {
@@ -10650,6 +10676,10 @@ body {
   border: 1.5px solid #1F1E1C;
   box-shadow: 2px 2px 0px #1F1E1C;
   border-radius: 5px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: break-word;
 }
 
 [data-theme='dark'] .collective-control-row {

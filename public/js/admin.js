@@ -287,6 +287,28 @@ async function extractPdfFirstPageCoverFromUrl(pdfUrl) {
 }
 
 /**
+ * Buffers a File selected via <input type="file"> (especially from Android Google Drive
+ * / cloud content:// URIs) into a stable in-memory File copy so repeated reads
+ * (PDF.js cover preview, compression, FormData fetch upload) never fail with
+ * "Failed to fetch" due to stale/revoked stream handles.
+ */
+async function materializeFileForUpload(file) {
+  if (!file) return null;
+  const buf = await file.arrayBuffer();
+  const safeType =
+    file.type ||
+    (/\.pdf$/i.test(file.name || '')
+      ? 'application/pdf'
+      : /\.epub$/i.test(file.name || '')
+      ? 'application/epub+zip'
+      : 'application/octet-stream');
+  return new File([buf], file.name || 'upload.bin', {
+    type: safeType,
+    lastModified: file.lastModified || Date.now(),
+  });
+}
+
+/**
  * Sleek centered custom confirmation modal (replaces native window.confirm)
  */
 function showConfirmDialog({ title, message, confirmText, danger = true }) {
@@ -1034,8 +1056,8 @@ export async function mountAdmin(container, { navigate, showToast }) {
       const bookCats = state.categories.filter((c) => c.type === 'book');
       host.innerHTML = `
         <div class="panel-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
-            <h2 style="margin:0;">Tambah Buku (E-Book PDF / EPUB)</h2>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+            <h2 style="margin:0;min-width:0;flex:1 1 200px;">Tambah Buku (E-Book PDF / EPUB)</h2>
             <button type="button" class="btn btn-sm" id="back-type-btn">← Ganti Tipe Koleksi</button>
           </div>
           <div id="upload-feedback"></div>
@@ -1222,10 +1244,55 @@ export async function mountAdmin(container, { navigate, showToast }) {
           });
       };
 
-      fileInput.addEventListener('change', () => {
-        const f = fileInput.files && fileInput.files[0];
-        runAutoCoverFromPdf(f);
-        runAutoCompressForUpload(f);
+      let selectedBookFile = null;
+      let selectedBookFilePromise = null;
+      let fileReadError = null;
+      let fileReadSeq = 0;
+
+      const cacheSelectedBookFile = (rawFile) => {
+        const mySeq = ++fileReadSeq;
+        selectedBookFile = null;
+        fileReadError = null;
+        if (!rawFile) {
+          selectedBookFilePromise = null;
+          return;
+        }
+        selectedBookFilePromise = materializeFileForUpload(rawFile)
+          .then((cloned) => {
+            if (mySeq !== fileReadSeq) return null;
+            selectedBookFile = cloned;
+            return cloned;
+          })
+          .catch((err) => {
+            if (mySeq !== fileReadSeq) return null;
+            console.error('[UploadBook] Gagal membaca berkas ke memori (kemungkinan Google Drive/cloud):', err);
+            fileReadError = new Error(
+              'Berkas tidak dapat dibaca penuh oleh browser (biasanya terjadi saat memilih langsung dari Google Drive/penyimpanan cloud). Unduh dulu berkas PDF/EPUB ke memori lokal perangkat, lalu pilih kembali.'
+            );
+            return null;
+          });
+      };
+
+      fileInput.addEventListener('change', async () => {
+        const rawFile = fileInput.files && fileInput.files[0];
+        const fb = document.getElementById('upload-feedback');
+        if (fb) fb.innerHTML = '';
+        cacheSelectedBookFile(rawFile);
+        if (!rawFile) {
+          runAutoCoverFromPdf(null);
+          runAutoCompressForUpload(null);
+          return;
+        }
+        const materialized = selectedBookFilePromise ? await selectedBookFilePromise : rawFile;
+        if (fileReadError) {
+          if (fb) fb.innerHTML = `<div class="alert-box alert-error">${esc(fileReadError.message)}</div>`;
+          runAutoCoverFromPdf(null);
+          runAutoCompressForUpload(null);
+          return;
+        }
+        const activeFile = materialized || rawFile;
+        runAutoCoverFromPdf(activeFile);
+        runAutoCompressForUpload(activeFile);
       });
 
       const resetCoverBtn = document.getElementById('up-cover-reset-btn');
@@ -1277,6 +1344,13 @@ export async function mountAdmin(container, { navigate, showToast }) {
         fb.innerHTML = '';
 
         try {
+          if (selectedBookFilePromise) {
+            btn.textContent = 'Menyiapkan berkas buku...';
+            await selectedBookFilePromise;
+          }
+          if (fileReadError) {
+            throw fileReadError;
+          }
           const fd = new FormData(form);
           if (compressUploadPromise) {
             btn.textContent = 'Menunggu kompresi PDF...';
@@ -1287,15 +1361,25 @@ export async function mountAdmin(container, { navigate, showToast }) {
           }
           if (compressedUploadFile) {
             fd.set('bookFile', compressedUploadFile, compressedUploadFile.name);
+          } else if (selectedBookFile) {
+            fd.set('bookFile', selectedBookFile, selectedBookFile.name);
           }
           btn.textContent = 'Mengunggah & memproses PDF...';
           const hasManualCover = coverInput.files && coverInput.files.length > 0;
-          if (!hasManualCover) {
+          if (hasManualCover) {
+            try {
+              const safeCover = await materializeFileForUpload(coverInput.files[0]);
+              if (safeCover) fd.set('cover', safeCover, safeCover.name);
+            } catch (coverReadErr) {
+              console.warn('[UploadBook] Cover cloud read fallback:', coverReadErr);
+            }
+          } else {
             if (!autoCoverFile && autoCoverPromise) {
               await autoCoverPromise;
             }
-            if (!autoCoverFile && fileInput.files && fileInput.files[0]) {
-              const fallback = await extractPdfFirstPageCover(fileInput.files[0]).catch(() => null);
+            const sourceForCover = selectedBookFile || (fileInput.files && fileInput.files[0]);
+            if (!autoCoverFile && sourceForCover) {
+              const fallback = await extractPdfFirstPageCover(sourceForCover).catch(() => null);
               if (fallback?.file) {
                 autoCoverFile = fallback.file;
                 if (fallback.previewUrl) URL.revokeObjectURL(fallback.previewUrl);
@@ -1315,10 +1399,14 @@ export async function mountAdmin(container, { navigate, showToast }) {
             </div>
           `;
           form.reset();
+          selectedBookFile = null;
+          selectedBookFilePromise = null;
+          fileReadError = null;
           clearAutoCover();
           if (autoPreviewEl) autoPreviewEl.innerHTML = '';
           await loadCmsData();
         } catch (err) {
+          console.error('[UploadBook] Gagal unggah buku:', err);
           fb.innerHTML = `<div class="alert-box alert-error">${esc(err.message)}</div>`;
         } finally {
           btn.disabled = false;
@@ -1332,8 +1420,8 @@ export async function mountAdmin(container, { navigate, showToast }) {
       const sketchCats = state.categories.filter((c) => c.type === 'sketch');
       host.innerHTML = `
         <div class="panel-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
-            <h2 style="margin:0;">${L('Tambah Sketsa Mewarnai (Gambar JPG)', 'Add Coloring Sketch (JPG Image)')}</h2>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+            <h2 style="margin:0;min-width:0;flex:1 1 200px;">${L('Tambah Sketsa Mewarnai (Gambar JPG)', 'Add Coloring Sketch (JPG Image)')}</h2>
             <button type="button" class="btn btn-sm" id="back-type-btn">← ${L('Ganti Tipe Koleksi', 'Change Collection Type')}</button>
           </div>
           <div id="sketch-upload-feedback"></div>
@@ -1496,8 +1584,8 @@ export async function mountAdmin(container, { navigate, showToast }) {
     const filmCats = state.categories.filter((c) => c.type === 'film');
     host.innerHTML = `
       <div class="panel-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
-          <h2 style="margin:0;">Tambah Film (YouTube Embed)</h2>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+          <h2 style="margin:0;min-width:0;flex:1 1 200px;">Tambah Film (YouTube Embed)</h2>
           <button type="button" class="btn btn-sm" id="back-type-btn">← Ganti Tipe Koleksi</button>
         </div>
         <div id="film-upload-feedback"></div>
@@ -1876,10 +1964,11 @@ export async function mountAdmin(container, { navigate, showToast }) {
       : L('Hapus Sampul / Kembali ke Bawaan', 'Remove Cover / Use Default');
     target.innerHTML = `
       <div class="panel-card" style="border-color:var(--accent);">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-          <h3 style="margin:0;">Edit Buku: ${esc(book.title)}</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+          <h3 style="margin:0;min-width:0;flex:1 1 180px;overflow-wrap:break-word;">Edit Buku: ${esc(book.title)}</h3>
           <button type="button" class="btn btn-sm" id="close-edit-btn">Tutup</button>
         </div>
+        <div id="edit-book-feedback"></div>
         <form id="edit-book-form">
           <input type="hidden" name="cover_action" id="edit-book-cover-action" value="">
           <div class="form-grid-2">
@@ -2057,8 +2146,8 @@ export async function mountAdmin(container, { navigate, showToast }) {
     let editCompressBlocked = false;
     let editCompressSeq = 0;
 
-    editBookFileInp?.addEventListener('change', () => {
-      const f = editBookFileInp.files?.[0];
+    editFileInp?.addEventListener('change', () => {
+      const f = editFileInp.files?.[0];
       const mySeq = ++editCompressSeq;
       editCompressedPdf = null;
       editCompressBlocked = false;
@@ -2103,8 +2192,16 @@ export async function mountAdmin(container, { navigate, showToast }) {
 
     document.getElementById('edit-book-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const form = e.currentTarget;
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const fb = document.getElementById('edit-book-feedback');
+      if (fb) fb.innerHTML = '';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Menyimpan perubahan...';
+      }
       try {
-        const fd = new FormData(e.currentTarget);
+        const fd = new FormData(form);
         if (editCompressPromise) {
           showToast('Menunggu proses kompresi PDF selesai...');
           await editCompressPromise;
@@ -2114,9 +2211,29 @@ export async function mountAdmin(container, { navigate, showToast }) {
         }
         if (editCompressedPdf) {
           fd.set('bookFile', editCompressedPdf, editCompressedPdf.name);
+        } else if (editFileInp?.files?.[0]) {
+          try {
+            const safeBook = await materializeFileForUpload(editFileInp.files[0]);
+            if (safeBook) fd.set('bookFile', safeBook, safeBook.name);
+          } catch (bookReadErr) {
+            console.error('[EditBook] Gagal membaca PDF/EPUB baru:', bookReadErr);
+            throw new Error(
+              'Berkas PDF/EPUB pengganti tidak dapat dibaca browser (jika dari Google Drive/cloud, unduh dulu ke perangkat lokal lalu pilih ulang).'
+            );
+          }
         }
         const hasManual = editCoverInp?.files && editCoverInp.files.length > 0;
-        if (!hasManual && pendingAutoCoverFile) {
+        if (hasManual) {
+          try {
+            const safeCover = await materializeFileForUpload(editCoverInp.files[0]);
+            if (safeCover) fd.set('cover', safeCover, safeCover.name);
+          } catch (coverReadErr) {
+            console.error('[EditBook] Gagal membaca sampul baru:', coverReadErr);
+            throw new Error(
+              'Gambar sampul baru tidak dapat dibaca browser (jika dari Google Drive/cloud, unduh dulu ke perangkat lokal lalu pilih ulang).'
+            );
+          }
+        } else if (pendingAutoCoverFile) {
           fd.set('cover', pendingAutoCoverFile, pendingAutoCoverFile.name);
           fd.set('cover_action', '');
         }
@@ -2129,7 +2246,14 @@ export async function mountAdmin(container, { navigate, showToast }) {
         await loadCmsData();
         renderDashboard();
       } catch (err) {
+        console.error('[EditBook] Gagal simpan perubahan buku:', err);
+        if (fb) fb.innerHTML = `<div class="alert-box alert-error" style="margin-bottom:12px;">${esc(err.message)}</div>`;
         showToast(err.message);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Simpan Perubahan';
+        }
       }
     });
   }
@@ -4861,7 +4985,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
               'When enabled, a compact music controller popup appears at the bottom-left for all visitors.'
             )}
           </p>
-          <button type="button" class="btn btn-sm ${enabled ? 'btn-danger' : 'btn-primary'}" id="toggle-global-music-btn">
+          <button type="button" class="btn btn-sm ${enabled ? 'btn-danger' : 'btn-primary'}" id="toggle-global-music-btn" style="white-space:normal;text-align:center;max-width:100%;line-height:1.35;">
             ${enabled ? L('Matikan Musik Latar di Seluruh Platform', 'Disable Platform Music') : L('Aktifkan Musik Latar Platform', 'Enable Platform Music')}
           </button>
 
@@ -4928,21 +5052,21 @@ export async function mountAdmin(container, { navigate, showToast }) {
                 : tracks
                     .map(
                       (tr) => `
-                  <div class="collective-control-row" style="flex-direction:column;align-items:stretch;gap:10px;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-                      <div>
+                  <div class="collective-control-row" style="flex-direction:column;align-items:stretch;gap:10px;min-width:0;max-width:100%;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;max-width:100%;">
+                      <div style="min-width:0;flex:1 1 180px;overflow-wrap:break-word;">
                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                          <strong>${esc(tr.title)}</strong>
+                          <strong style="overflow-wrap:break-word;word-break:normal;">${esc(tr.title)}</strong>
                           ${tr.is_active ? `<span class="status-badge status-publik">★ ${L('LAGU AKTIF', 'ACTIVE TRACK')}</span>` : ''}
                         </div>
-                        <small style="color:var(--text-muted);">${esc(tr.artist || 'Pustaka Jaringan')}</small>
+                        <small style="color:var(--text-muted);display:block;overflow-wrap:break-word;">${esc(tr.artist || 'Pustaka Jaringan')}</small>
                       </div>
-                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;max-width:100%;">
                         ${!tr.is_active ? `<button type="button" class="btn btn-sm btn-primary activate-track-btn" data-id="${tr.id}">${L('Putar untuk User', 'Set Active')}</button>` : ''}
                         <button type="button" class="btn btn-danger btn-sm del-track-btn" data-id="${tr.id}" data-title="${esc(tr.title)}">${L('Hapus', 'Delete')}</button>
                       </div>
                     </div>
-                    <audio controls preload="none" src="${esc(tr.file_path)}" style="width:100%;height:34px;"></audio>
+                    <audio controls preload="none" src="${esc(tr.file_path)}" style="width:100%;max-width:100%;min-width:0;height:36px;"></audio>
                   </div>
                 `
                     )
