@@ -129,20 +129,48 @@ curl http://127.0.0.1:3100/api/branding
 curl -I http://127.0.0.1:3100/sitemap.xml
 ```
 
-Akses publik saat ini: `http://72.62.125.69:3100`
+Akses publik domain: `https://pusjar.id` (atau sementara sebelum SSL: `http://pusjar.id:3100` / `http://72.62.125.69:3100`)
 
 ---
 
-## 7. Pengingat Saat Pasang Domain + HTTPS Nanti
+## 7. Aktivasi HTTPS & Tanpa Port (`https://pusjar.id`)
 
-Setelah domain dan reverse proxy SSL (Nginx/Caddy → `127.0.0.1:3100`) terpasang, perbarui `/opt/pustakajaringan/.env`:
+Setelah DNS `pusjar.id` mengarah ke `72.62.125.69`, jalankan di SSH VPS untuk memasang Nginx + SSL gratis (Certbot):
 
-```env
-SITE_URL=https://domain-anda.org
-ALLOWED_ORIGINS=https://domain-anda.org,https://www.domain-anda.org
+```bash
+apt update && apt install -y nginx certbot python3-certbot-nginx
+cat > /etc/nginx/sites-available/pusjar.id <<'EOF'
+server {
+    listen 80;
+    server_name pusjar.id www.pusjar.id;
+    client_max_body_size 60M;
+
+    location / {
+        proxy_pass http://127.0.0.1:3100;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+    }
+}
+EOF
+ln -sf /etc/nginx/sites-available/pusjar.id /etc/nginx/sites-enabled/
+nginx -t && systemctl reload nginx
+certbot --nginx -d pusjar.id -d www.pusjar.id
 ```
 
-Lalu recreate container agar aturan HTTPS (`Secure` cookie, HSTS, dan canonical SEO) langsung aktif:
+Setelah SSL aktif, perbarui `/opt/pustakajaringan/.env`:
+
+```env
+SITE_URL=https://pusjar.id
+ALLOWED_ORIGINS=https://pusjar.id,https://www.pusjar.id
+```
+
+Lalu recreate container agar cookie `Secure`, HSTS, dan canonical SEO HTTPS langsung aktif:
 
 ```bash
 cd /opt/pustakajaringan && docker compose up -d
