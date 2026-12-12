@@ -4735,8 +4735,39 @@ body {
 }
 
 .data-table td {
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.data-table th {
+  white-space: nowrap;
+}
+
+.data-table th:first-child,
+.data-table td:first-child {
+  min-width: 11rem;
+}
+
+.data-table select.select-input {
+  min-width: 7.5rem;
+  width: auto;
+}
+
+.data-table td:last-child {
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .panel-card > .table-wrap > .data-table {
+    min-width: 680px;
+  }
+  .form-grid-2 .panel-card > .table-wrap > .data-table {
+    min-width: 0;
+  }
+  .form-grid-2 .panel-card > .table-wrap > .data-table th:first-child,
+  .form-grid-2 .panel-card > .table-wrap > .data-table td:first-child {
+    min-width: 8.5rem;
+  }
 }
 
 @media (max-width: 640px) {
