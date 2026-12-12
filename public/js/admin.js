@@ -1284,7 +1284,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
           <form id="upload-book-form">
             <div class="form-grid-2">
               <div class="form-group">
-                <label for="up-file">Berkas Buku (PDF / EPUB, maks. ${maxMb} MB${!isMaster() ? ' — PDF otomatis dikompres jika > 25 MB' : ''}) *</label>
+                <label for="up-file">Berkas Buku (PDF / EPUB, maks. ${maxMb} MB${isMaster() ? ' — Admin Master boleh > 50 MB' : ` — PDF otomatis dikompres jika > ${Math.min(50, Number(maxMb) || 50)} MB`}) *</label>
                 <input id="up-file" name="bookFile" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" class="text-input" required>
                 <div id="up-pdf-status" class="pdf-compress-status hidden"></div>
               </div>
@@ -1415,7 +1415,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
       };
 
       const upPdfStatusEl = document.getElementById('up-pdf-status');
-      const childPdfLimitMb = Math.min(25, Number(maxMb) || 25);
+      const childPdfLimitMb = Math.min(50, Number(maxMb) || 50);
       let compressedUploadFile = null;
       let compressUploadPromise = null;
       let compressUploadBlocked = false;
@@ -2221,7 +2221,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
           <div class="form-group"><label>Deskripsi</label><textarea name="description" class="textarea-input" rows="3">${esc(book.description || '')}</textarea></div>
           <div class="form-grid-2" style="align-items:start;">
             <div class="form-group">
-              <label for="edit-book-file-input">Ganti PDF/EPUB (opsional${!isMaster() ? ' — PDF otomatis dikompres jika > 25 MB' : ''})</label>
+              <label for="edit-book-file-input">Ganti PDF/EPUB (opsional${isMaster() ? ' — Admin Master boleh > 50 MB' : ` — maks. ${Math.min(50, Number(state.dashboard?.settings?.max_upload_mb) || 50)} MB, otomatis dikompres jika lebih`})</label>
               <input id="edit-book-file-input" name="bookFile" type="file" accept=".pdf,.epub" class="text-input">
               <div id="edit-book-pdf-status" class="pdf-compress-status hidden"></div>
             </div>
@@ -2361,7 +2361,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
     }
 
     const editPdfStatusEl = document.getElementById('edit-book-pdf-status');
-    const editPdfLimitMb = Math.min(25, Number(state.dashboard?.settings?.max_upload_mb) || 25);
+    const editPdfLimitMb = Math.min(50, Number(state.dashboard?.settings?.max_upload_mb) || 50);
     let editCompressedPdf = null;
     let editCompressPromise = null;
     let editCompressBlocked = false;

@@ -152,10 +152,16 @@ const storage = multer.diskStorage({
 
 function getEffectiveMaxUploadMb(adminId) {
   const globalMax = Math.max(1, Math.min(250, Number(getSetting('max_upload_mb', String(CONFIG.MAX_UPLOAD_MB))) || 50));
-  if (!adminId) return globalMax;
-  const row = db.prepare('SELECT max_upload_mb FROM admins WHERE id = ?').get(adminId);
+  if (!adminId) return Math.min(50, globalMax);
+  const row = db.prepare('SELECT role, max_upload_mb FROM admins WHERE id = ?').get(adminId);
   const custom = Number(row?.max_upload_mb);
-  return Number.isInteger(custom) && custom >= 1 && custom <= 250 ? custom : globalMax;
+  const hasCustom = Number.isInteger(custom) && custom >= 1 && custom <= 250;
+  // Admin Master diperbolehkan upload di atas 50 MB (hingga batas server 250 MB)
+  if (row?.role === 'master') {
+    return hasCustom ? custom : Math.max(globalMax, 250);
+  }
+  // Admin Child dibatasi maksimal 50 MB (atau lebih kecil jika diatur khusus per akun)
+  return Math.min(50, hasCustom ? custom : globalMax);
 }
 
 function createUploadMiddleware(maxMbLimit = 50) {
