@@ -13,8 +13,8 @@ services:
       HOST: "0.0.0.0"
       DATA_DIR: /var/lib/pustaka-jaringan/data
       UPLOADS_DIR: /var/lib/pustaka-jaringan/uploads
-      SITE_URL: ${SITE_URL:-http://pusjar.id:3100}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://pusjar.id,https://www.pusjar.id,http://pusjar.id:3100,http://72.62.125.69:3100}
+      SITE_URL: ${SITE_URL:-https://pusjar.id}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://pusjar.id,https://www.pusjar.id}
       SESSION_SECRET: ${SESSION_SECRET:-}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
       GOOGLE_SITE_VERIFICATION: ${GOOGLE_SITE_VERIFICATION:-}
