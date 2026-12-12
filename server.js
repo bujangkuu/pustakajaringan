@@ -107,6 +107,13 @@ app.use(
     setHeaders: mjsHeader,
   })
 );
+app.use(
+  '/vendor/pdf-lib',
+  express.static(path.join(ROOT_DIR, 'node_modules', 'pdf-lib', 'dist'), {
+    maxAge: '7d',
+    setHeaders: mjsHeader,
+  })
+);
 
 // Serve uploaded files with strict nosniff + sandbox CSP for any SVG
 app.use(

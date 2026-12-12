@@ -3,6 +3,7 @@ import { getLang } from './i18n.js';
 import { applySiteBranding } from './app.js';
 import { attachImageEditors } from './imageEditor.js';
 import { animateLoginPortal } from './motion.js';
+import { compressPdfIfNeeded, formatMb } from './pdfCompress.js';
 
 const L = (idText, enText) => (getLang() === 'en' ? enText : idText);
 
@@ -1041,13 +1042,14 @@ export async function mountAdmin(container, { navigate, showToast }) {
           <form id="upload-book-form">
             <div class="form-grid-2">
               <div class="form-group">
-                <label for="up-file">Berkas Buku (PDF / EPUB, maks. ${maxMb} MB) *</label>
+                <label for="up-file">Berkas Buku (PDF / EPUB, maks. ${maxMb} MB${!isMaster() ? ' — PDF otomatis dikompres jika > 25 MB' : ''}) *</label>
                 <input id="up-file" name="bookFile" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" class="text-input" required>
+                <div id="up-pdf-status" class="pdf-compress-status hidden"></div>
               </div>
               <div class="form-group">
                 <label for="up-cover">Sampul Buku (Opsional — otomatis dari Halaman 1 PDF jika kosong)</label>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                  <input id="up-cover" name="cover" type="file" accept="image/*" class="text-input" style="flex:1;min-width:180px;">
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%;">
+                  <input id="up-cover" name="cover" type="file" accept="image/*" class="text-input" style="flex:1 1 160px;min-width:0;max-width:100%;">
                   <button type="button" class="btn btn-sm hidden" id="up-cover-reset-btn">Hapus Sampul / Pakai Bawaan</button>
                 </div>
                 <div id="up-cover-auto-preview" style="margin-top:8px;"></div>
@@ -1170,9 +1172,60 @@ export async function mountAdmin(container, { navigate, showToast }) {
           });
       };
 
+      const upPdfStatusEl = document.getElementById('up-pdf-status');
+      const childPdfLimitMb = Math.min(25, Number(maxMb) || 25);
+      let compressedUploadFile = null;
+      let compressUploadPromise = null;
+      let compressUploadBlocked = false;
+      let compressSeq = 0;
+
+      const runAutoCompressForUpload = (pdfFile) => {
+        const mySeq = ++compressSeq;
+        compressedUploadFile = null;
+        compressUploadBlocked = false;
+        if (!upPdfStatusEl) return;
+        if (!pdfFile || isMaster() || !/\.pdf$/i.test(pdfFile.name || '') || pdfFile.size <= childPdfLimitMb * 1024 * 1024) {
+          upPdfStatusEl.classList.add('hidden');
+          upPdfStatusEl.innerHTML = '';
+          compressUploadPromise = null;
+          return;
+        }
+        upPdfStatusEl.classList.remove('hidden', 'is-error', 'is-ok');
+        upPdfStatusEl.textContent = `⏳ Ukuran PDF ${formatMb(pdfFile.size)} melebihi ${childPdfLimitMb} MB — memulai kompresi otomatis...`;
+        compressUploadPromise = compressPdfIfNeeded(pdfFile, {
+          maxMb: childPdfLimitMb,
+          onProgress: ({ page, total, pass, percent }) => {
+            if (mySeq !== compressSeq) return;
+            upPdfStatusEl.textContent = `⏳ Mengompres PDF (tahap ${pass})... Hal. ${page}/${total} (${percent}%)`;
+          },
+        })
+          .then((res) => {
+            if (mySeq !== compressSeq) return null;
+            compressedUploadFile = res.file;
+            if (res.withinLimit) {
+              compressUploadBlocked = false;
+              upPdfStatusEl.classList.add('is-ok');
+              upPdfStatusEl.textContent = `✓ Berhasil dikompres: ${formatMb(res.originalSize)} → ${formatMb(res.finalSize)} (siap diunggah).`;
+            } else {
+              compressUploadBlocked = true;
+              upPdfStatusEl.classList.add('is-error');
+              upPdfStatusEl.textContent = `⚠ Setelah dikompres (${formatMb(res.originalSize)} → ${formatMb(res.finalSize)}), ukuran masih di atas ${childPdfLimitMb} MB. Mohon kurangi jumlah halaman atau resolusi PDF.`;
+            }
+            return res;
+          })
+          .catch(() => {
+            if (mySeq !== compressSeq) return null;
+            compressUploadBlocked = true;
+            upPdfStatusEl.classList.add('is-error');
+            upPdfStatusEl.textContent = `⚠ Gagal mengompres PDF otomatis. Pastikan file tidak rusak dan berukuran ≤ ${childPdfLimitMb} MB.`;
+            return null;
+          });
+      };
+
       fileInput.addEventListener('change', () => {
         const f = fileInput.files && fileInput.files[0];
         runAutoCoverFromPdf(f);
+        runAutoCompressForUpload(f);
       });
 
       const resetCoverBtn = document.getElementById('up-cover-reset-btn');
@@ -1225,6 +1278,17 @@ export async function mountAdmin(container, { navigate, showToast }) {
 
         try {
           const fd = new FormData(form);
+          if (compressUploadPromise) {
+            btn.textContent = 'Menunggu kompresi PDF...';
+            await compressUploadPromise;
+          }
+          if (!isMaster() && compressUploadBlocked) {
+            throw new Error(`Ukuran PDF masih melebihi batas maksimal ${childPdfLimitMb} MB setelah kompresi. Mohon kurangi halaman/resolusi PDF terlebih dahulu.`);
+          }
+          if (compressedUploadFile) {
+            fd.set('bookFile', compressedUploadFile, compressedUploadFile.name);
+          }
+          btn.textContent = 'Mengunggah & memproses PDF...';
           const hasManualCover = coverInput.files && coverInput.files.length > 0;
           if (!hasManualCover) {
             if (!autoCoverFile && autoCoverPromise) {
@@ -1847,7 +1911,11 @@ export async function mountAdmin(container, { navigate, showToast }) {
           </div>
           <div class="form-group"><label>Deskripsi</label><textarea name="description" class="textarea-input" rows="3">${esc(book.description || '')}</textarea></div>
           <div class="form-grid-2" style="align-items:start;">
-            <div class="form-group"><label>Ganti PDF/EPUB (opsional)</label><input id="edit-book-file-input" name="bookFile" type="file" accept=".pdf,.epub" class="text-input"></div>
+            <div class="form-group">
+              <label for="edit-book-file-input">Ganti PDF/EPUB (opsional${!isMaster() ? ' — PDF otomatis dikompres jika > 25 MB' : ''})</label>
+              <input id="edit-book-file-input" name="bookFile" type="file" accept=".pdf,.epub" class="text-input">
+              <div id="edit-book-pdf-status" class="pdf-compress-status hidden"></div>
+            </div>
             <div class="form-group">
               <label>Sampul Buku (Proporsi Tetap 7:10)</label>
               <div class="admin-cover-preview-wrap">
@@ -1858,7 +1926,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
                       : `<div class="admin-cover-default-fallback"><span>SAMPUL BAWAAN</span><small>${esc(book.title)}</small></div>`
                   }
                 </div>
-                <div style="flex:1;min-width:180px;display:flex;flex-direction:column;gap:8px;">
+                <div style="flex:1 1 160px;min-width:0;max-width:100%;display:flex;flex-direction:column;gap:8px;">
                   <input id="edit-book-cover-input" name="cover" type="file" accept="image/*" class="text-input">
                   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                     <button type="button" class="btn btn-sm btn-danger ${hasCustomCover || isPdfBook ? '' : 'hidden'}" id="edit-book-reset-cover-btn">
@@ -1982,10 +2050,71 @@ export async function mountAdmin(container, { navigate, showToast }) {
       });
     }
 
+    const editPdfStatusEl = document.getElementById('edit-book-pdf-status');
+    const editPdfLimitMb = Math.min(25, Number(state.dashboard?.settings?.max_upload_mb) || 25);
+    let editCompressedPdf = null;
+    let editCompressPromise = null;
+    let editCompressBlocked = false;
+    let editCompressSeq = 0;
+
+    editBookFileInp?.addEventListener('change', () => {
+      const f = editBookFileInp.files?.[0];
+      const mySeq = ++editCompressSeq;
+      editCompressedPdf = null;
+      editCompressBlocked = false;
+      if (!editPdfStatusEl) return;
+      if (!f || isMaster() || !/\.pdf$/i.test(f.name || '') || f.size <= editPdfLimitMb * 1024 * 1024) {
+        editPdfStatusEl.classList.add('hidden');
+        editPdfStatusEl.innerHTML = '';
+        editCompressPromise = null;
+        return;
+      }
+      editPdfStatusEl.classList.remove('hidden', 'is-error', 'is-ok');
+      editPdfStatusEl.textContent = `⏳ Ukuran PDF ${formatMb(f.size)} melebihi ${editPdfLimitMb} MB — memulai kompresi otomatis...`;
+      editCompressPromise = compressPdfIfNeeded(f, {
+        maxMb: editPdfLimitMb,
+        onProgress: ({ page, total, pass, percent }) => {
+          if (mySeq !== editCompressSeq) return;
+          editPdfStatusEl.textContent = `⏳ Mengompres PDF (tahap ${pass})... Hal. ${page}/${total} (${percent}%)`;
+        },
+      })
+        .then((res) => {
+          if (mySeq !== editCompressSeq) return null;
+          editCompressedPdf = res.file;
+          if (res.withinLimit) {
+            editCompressBlocked = false;
+            editPdfStatusEl.classList.add('is-ok');
+            editPdfStatusEl.textContent = `✓ Berhasil dikompres: ${formatMb(res.originalSize)} → ${formatMb(res.finalSize)} (siap diunggah).`;
+          } else {
+            editCompressBlocked = true;
+            editPdfStatusEl.classList.add('is-error');
+            editPdfStatusEl.textContent = `⚠ Setelah dikompres (${formatMb(res.originalSize)} → ${formatMb(res.finalSize)}), ukuran masih di atas ${editPdfLimitMb} MB. Mohon kurangi jumlah halaman atau resolusi PDF.`;
+          }
+          return res;
+        })
+        .catch(() => {
+          if (mySeq !== editCompressSeq) return null;
+          editCompressBlocked = true;
+          editPdfStatusEl.classList.add('is-error');
+          editPdfStatusEl.textContent = `⚠ Gagal mengompres PDF otomatis. Pastikan file tidak rusak dan berukuran ≤ ${editPdfLimitMb} MB.`;
+          return null;
+        });
+    });
+
     document.getElementById('edit-book-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
         const fd = new FormData(e.currentTarget);
+        if (editCompressPromise) {
+          showToast('Menunggu proses kompresi PDF selesai...');
+          await editCompressPromise;
+        }
+        if (!isMaster() && editCompressBlocked) {
+          throw new Error(`Ukuran PDF masih melebihi batas maksimal ${editPdfLimitMb} MB setelah kompresi.`);
+        }
+        if (editCompressedPdf) {
+          fd.set('bookFile', editCompressedPdf, editCompressedPdf.name);
+        }
         const hasManual = editCoverInp?.files && editCoverInp.files.length > 0;
         if (!hasManual && pendingAutoCoverFile) {
           fd.set('cover', pendingAutoCoverFile, pendingAutoCoverFile.name);

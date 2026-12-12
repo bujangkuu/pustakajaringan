@@ -514,6 +514,10 @@ img {
 }
 
 .select-input, .text-input, .textarea-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1364,17 +1368,79 @@ body.reader-active .main-content {
   flex-direction: column;
   gap: 6px;
   margin-bottom: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .form-group label {
   font-size: 0.84rem;
   font-weight: 600;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.form-group input[type='file'] {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .form-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.form-grid-2 > *,
+.admin-accounts-grid > *,
+#admin-tab-content,
+#admin-tab-content > *,
+.panel-card form {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pdf-compress-status {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1.5px solid #1F1E1C;
+  background: #F4EFE6;
+  color: #1F1E1C;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+.pdf-compress-status.is-ok {
+  border-color: #4A5D3B;
+  background: rgba(74, 93, 59, 0.1);
+}
+
+.pdf-compress-status.is-error {
+  border-color: #C94F36;
+  background: rgba(201, 79, 54, 0.1);
+  color: #9B2C1B;
+}
+
+[data-theme='dark'] .pdf-compress-status {
+  border-color: #3D3731;
+  background: #171513;
+  color: #F2ECE1;
+}
+
+[data-theme='dark'] .pdf-compress-status.is-ok {
+  border-color: #7F9669;
+  color: #D8E6C7;
+}
+
+[data-theme='dark'] .pdf-compress-status.is-error {
+  border-color: #C94F36;
+  color: #F4B3A6;
 }
 
 .admin-header {
@@ -3195,9 +3261,11 @@ body.fb-overlay-open {
 /* Admin Manager Accounts Grid & Non-Overflowing Account Cards */
 .admin-accounts-grid {
   display: grid;
-  grid-template-columns: minmax(320px, 1fr) minmax(0, 1.35fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
   gap: 20px;
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .account-cards-list {
@@ -3254,11 +3322,14 @@ body.fb-overlay-open {
   font-weight: 700;
   font-size: 0.96rem;
   line-height: 1.25;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .account-item-email {
   font-size: 0.82rem;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 
@@ -3266,7 +3337,8 @@ body.fb-overlay-open {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .account-item-footer {
@@ -10415,6 +10487,13 @@ body {
   align-items: flex-start;
   gap: 12px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.admin-cover-preview-wrap > div:last-child {
+  min-width: 0 !important;
+  max-width: 100%;
 }
 
 .admin-cover-preview-frame {
@@ -11727,6 +11806,30 @@ body {
   .col-photobooth-grid {
     grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
     gap: 16px 12px;
+  }
+  .gallery-cms-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .gallery-cms-row .collective-row-left {
+    width: 100%;
+    flex: 1 1 100%;
+    min-width: 0;
+    align-items: flex-start;
+  }
+  .gallery-cms-row .collective-row-left strong,
+  .gallery-cms-row .collective-row-left small {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .gallery-cms-row > div:last-child {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 5px;
   }
 }
 
