@@ -10693,6 +10693,206 @@ body {
   border-style: dashed;
 }
 
+/* Searchable A-Z Category Combobox (CMS Books, Films & Sketches) */
+.cat-combo {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.cat-combo-native {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  pointer-events: none;
+}
+
+.cat-combo-trigger {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: border-color var(--transition), box-shadow var(--transition), background var(--transition);
+}
+
+.cat-combo-trigger:hover,
+.cat-combo.is-open .cat-combo-trigger {
+  border-color: var(--accent);
+  box-shadow: 2px 2px 0px var(--ink-shadow);
+}
+
+.cat-combo-trigger.is-placeholder .cat-combo-label {
+  color: var(--text-muted);
+}
+
+.cat-combo-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cat-combo-caret {
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  transition: transform 160ms ease;
+}
+
+.cat-combo.is-open .cat-combo-caret {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
+.cat-combo-panel {
+  margin-top: 6px;
+  width: 100%;
+  max-width: 100%;
+  background: #FAF7F2;
+  border: 1.5px solid #1F1E1C;
+  box-shadow: 3px 3px 0px #1F1E1C;
+  border-radius: 2px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+[data-theme='dark'] .cat-combo-panel {
+  background: #221F1C;
+  border-color: #3D3731;
+  box-shadow: 3px 3px 0px #0D0C0B;
+}
+
+.cat-combo-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 8px;
+  border-bottom: 1.5px solid #1F1E1C;
+  background: #F4EFE6;
+}
+
+[data-theme='dark'] .cat-combo-search-wrap {
+  border-bottom-color: #3D3731;
+  background: #171513;
+}
+
+.cat-combo-search {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 7px 30px 7px 10px;
+  border: 1.5px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.86rem;
+  box-sizing: border-box;
+}
+
+.cat-combo-search:focus {
+  outline: none;
+  border-color: #C94F36;
+}
+
+.cat-combo-clear {
+  position: absolute;
+  right: 14px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cat-combo-clear:hover {
+  color: #C94F36;
+}
+
+.cat-combo-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  -webkit-overflow-scrolling: touch;
+}
+
+.cat-combo-option {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid rgba(31, 30, 28, 0.08);
+  background: transparent;
+  color: #1F1E1C;
+  font-family: var(--font-body);
+  font-size: 0.88rem;
+  text-align: left;
+  padding: 9px 12px;
+  cursor: pointer;
+  overflow-wrap: break-word;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+[data-theme='dark'] .cat-combo-option {
+  border-bottom-color: rgba(242, 236, 225, 0.08);
+  color: #F2ECE1;
+}
+
+.cat-combo-option.is-placeholder {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.cat-combo-option:hover,
+.cat-combo-option.is-active {
+  background: #EFE7D8;
+}
+
+[data-theme='dark'] .cat-combo-option:hover,
+[data-theme='dark'] .cat-combo-option.is-active {
+  background: #2F2A25;
+}
+
+.cat-combo-option.is-selected {
+  background: #C94F36;
+  color: #FAF7F2;
+  font-weight: 700;
+}
+
+.cat-combo-empty {
+  padding: 14px 12px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
 .collective-row-left {
   display: flex;
   align-items: center;

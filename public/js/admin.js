@@ -309,6 +309,225 @@ async function materializeFileForUpload(file) {
 }
 
 /**
+ * Enhances <select name="category_id"> dropdowns into searchable, alphabetically
+ * sorted (A-Z) comboboxes while preserving the hidden native <select> as the
+ * single source of truth for FormData & form.reset().
+ */
+function attachSearchableCategorySelects(container) {
+  if (!container) return;
+  const selects = container.querySelectorAll('select[name="category_id"]');
+  selects.forEach((select) => {
+    if (select.dataset.catComboReady === '1') return;
+    select.dataset.catComboReady = '1';
+
+    // Sort non-empty options alphabetically (A-Z) while keeping placeholder first
+    const allOpts = Array.from(select.options);
+    const placeholderOpt = allOpts.find((o) => o.value === '') || null;
+    const itemOpts = allOpts
+      .filter((o) => o.value !== '')
+      .sort((a, b) => a.textContent.trim().localeCompare(b.textContent.trim(), 'id', { sensitivity: 'base' }));
+
+    const currentVal = select.value;
+    select.innerHTML = '';
+    if (placeholderOpt) select.appendChild(placeholderOpt);
+    itemOpts.forEach((opt) => select.appendChild(opt));
+    select.value = currentVal;
+
+    const placeholderText = placeholderOpt ? placeholderOpt.textContent.trim() : '-- Pilih Kategori --';
+
+    // Wrap select cleanly
+    const wrap = document.createElement('div');
+    wrap.className = 'cat-combo';
+    select.parentNode.insertBefore(wrap, select);
+    wrap.appendChild(select);
+    select.classList.add('cat-combo-native');
+    select.tabIndex = -1;
+    select.setAttribute('aria-hidden', 'true');
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'cat-combo-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+
+    const triggerText = document.createElement('span');
+    triggerText.className = 'cat-combo-label';
+    const triggerCaret = document.createElement('span');
+    triggerCaret.className = 'cat-combo-caret';
+    triggerCaret.setAttribute('aria-hidden', 'true');
+    triggerCaret.textContent = '▾';
+    trigger.append(triggerText, triggerCaret);
+
+    const panel = document.createElement('div');
+    panel.className = 'cat-combo-panel hidden';
+
+    const searchRow = document.createElement('div');
+    searchRow.className = 'cat-combo-search-wrap';
+    const searchInput = document.createElement('input');
+    searchInput.type = 'search';
+    searchInput.className = 'cat-combo-search';
+    searchInput.placeholder = L('Cari kategori / genre (A–Z)...', 'Search category / genre (A–Z)...');
+    searchInput.setAttribute('autocomplete', 'off');
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'cat-combo-clear hidden';
+    clearBtn.setAttribute('aria-label', L('Hapus pencarian', 'Clear search'));
+    clearBtn.textContent = '×';
+    searchRow.append(searchInput, clearBtn);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'cat-combo-list';
+    listEl.setAttribute('role', 'listbox');
+
+    panel.append(searchRow, listEl);
+    wrap.append(trigger, panel);
+
+    let activeIndex = -1;
+    let isOpen = false;
+
+    const syncLabel = () => {
+      const selected = select.options[select.selectedIndex];
+      const text = selected && selected.value !== '' ? selected.textContent.trim() : placeholderText;
+      triggerText.textContent = text;
+      trigger.classList.toggle('is-placeholder', !selected || selected.value === '');
+    };
+
+    const getFilteredItems = () => {
+      const q = searchInput.value.trim().toLowerCase();
+      const items = [];
+      if (!q && placeholderOpt) {
+        items.push({ value: '', label: placeholderText, isPlaceholder: true });
+      }
+      itemOpts.forEach((opt) => {
+        const label = opt.textContent.trim();
+        if (!q || label.toLowerCase().includes(q)) {
+          items.push({ value: opt.value, label, isPlaceholder: false });
+        }
+      });
+      return items;
+    };
+
+    const renderList = () => {
+      const items = getFilteredItems();
+      listEl.innerHTML = '';
+      clearBtn.classList.toggle('hidden', searchInput.value.length === 0);
+
+      if (items.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'cat-combo-empty';
+        empty.textContent = L('Kategori tidak ditemukan.', 'No matching category found.');
+        listEl.appendChild(empty);
+        activeIndex = -1;
+        return;
+      }
+
+      items.forEach((item, idx) => {
+        const optBtn = document.createElement('button');
+        optBtn.type = 'button';
+        optBtn.className = 'cat-combo-option';
+        optBtn.setAttribute('role', 'option');
+        const isSelected = String(select.value) === String(item.value);
+        if (isSelected) optBtn.classList.add('is-selected');
+        if (item.isPlaceholder) optBtn.classList.add('is-placeholder');
+        if (idx === activeIndex) optBtn.classList.add('is-active');
+        optBtn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+        optBtn.textContent = item.label;
+        optBtn.addEventListener('click', () => {
+          select.value = item.value;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          syncLabel();
+          closePanel();
+        });
+        listEl.appendChild(optBtn);
+      });
+    };
+
+    const openPanel = () => {
+      if (isOpen) return;
+      isOpen = true;
+      wrap.classList.add('is-open');
+      panel.classList.remove('hidden');
+      trigger.setAttribute('aria-expanded', 'true');
+      activeIndex = -1;
+      renderList();
+      if (window.innerWidth > 768) {
+        setTimeout(() => searchInput.focus(), 10);
+      }
+    };
+
+    const closePanel = () => {
+      if (!isOpen) return;
+      isOpen = false;
+      wrap.classList.remove('is-open');
+      panel.classList.add('hidden');
+      trigger.setAttribute('aria-expanded', 'false');
+      searchInput.value = '';
+      clearBtn.classList.add('hidden');
+      activeIndex = -1;
+    };
+
+    trigger.addEventListener('click', () => {
+      if (isOpen) closePanel();
+      else openPanel();
+    });
+
+    searchInput.addEventListener('input', () => {
+      activeIndex = 0;
+      renderList();
+    });
+
+    clearBtn.addEventListener('click', () => {
+      searchInput.value = '';
+      activeIndex = -1;
+      renderList();
+      searchInput.focus();
+    });
+
+    searchInput.addEventListener('keydown', (e) => {
+      const items = listEl.querySelectorAll('.cat-combo-option');
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closePanel();
+        trigger.focus();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (items.length === 0) return;
+        activeIndex = (activeIndex + 1) % items.length;
+        renderList();
+        listEl.querySelectorAll('.cat-combo-option')[activeIndex]?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (items.length === 0) return;
+        activeIndex = (activeIndex - 1 + items.length) % items.length;
+        renderList();
+        listEl.querySelectorAll('.cat-combo-option')[activeIndex]?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (items.length === 0) return;
+        const targetIdx = activeIndex >= 0 ? activeIndex : 0;
+        items[targetIdx]?.click();
+        trigger.focus();
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      if (isOpen && !wrap.contains(e.target)) {
+        closePanel();
+      }
+    });
+
+    const parentForm = select.closest('form');
+    if (parentForm) {
+      parentForm.addEventListener('reset', () => {
+        setTimeout(() => syncLabel(), 0);
+      });
+    }
+
+    syncLabel();
+  });
+}
+
+/**
  * Sleek centered custom confirmation modal (replaces native window.confirm)
  */
 function showConfirmDialog({ title, message, confirmText, danger = true }) {
@@ -874,6 +1093,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
     else if (state.tab === 'security') renderSecurityTab(tabHost, admin);
 
     attachImageEditors(tabHost);
+    attachSearchableCategorySelects(tabHost);
     attachPasswordToggles(tabHost);
 
     if (window.gsap && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
@@ -2035,6 +2255,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
     `;
     target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     attachImageEditors(target);
+    attachSearchableCategorySelects(target);
     document.getElementById('close-edit-btn').addEventListener('click', () => (target.innerHTML = ''));
 
     const editFileInp = document.getElementById('edit-book-file-input');
@@ -2522,6 +2743,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
     `;
     target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     attachImageEditors(target);
+    attachSearchableCategorySelects(target);
     document.getElementById('close-edit-film').addEventListener('click', () => (target.innerHTML = ''));
     document.getElementById('edit-film-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -4499,6 +4721,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
           </div>
         `;
         target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        attachSearchableCategorySelects(target);
         document.getElementById('close-edit-sketch').addEventListener('click', () => (target.innerHTML = ''));
         document.getElementById('edit-sketch-form').addEventListener('submit', async (e) => {
           e.preventDefault();
