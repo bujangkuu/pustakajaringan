@@ -133,7 +133,7 @@ const storage = multer.diskStorage({
     const isImageField = ['cover', 'poster', 'avatar', 'logo', 'qrisImage', 'galleryPhoto'].includes(file.fieldname);
     let allowedExt = '.pdf';
     if (file.fieldname === 'sketchImage') {
-      allowedExt = '.jpg';
+      allowedExt = rawExt === '.png' ? '.png' : '.jpg';
     } else if (file.fieldname === 'audioFile') {
       allowedExt = ['.mp3', '.ogg', '.wav', '.m4a'].includes(rawExt) ? rawExt : '.mp3';
     } else if (isImageField) {
@@ -189,10 +189,16 @@ function createUploadMiddleware(maxMbLimit = 50) {
       }
       if (file.fieldname === 'sketchImage') {
         const ext = path.extname(file.originalname || '').toLowerCase();
-        if (ext === '.jpg' || ext === '.jpeg' || file.mimetype === 'image/jpeg') {
+        if (
+          ext === '.jpg' ||
+          ext === '.jpeg' ||
+          ext === '.png' ||
+          file.mimetype === 'image/jpeg' ||
+          file.mimetype === 'image/png'
+        ) {
           return cb(null, true);
         }
-        return cb(new Error('Sketsa Mewarnai harus berformat gambar JPG/JPEG.'));
+        return cb(new Error('Sketsa Mewarnai harus berformat gambar JPG/JPEG atau PNG.'));
       }
       if (file.fieldname === 'audioFile') {
         const ext = path.extname(file.originalname || '').toLowerCase();

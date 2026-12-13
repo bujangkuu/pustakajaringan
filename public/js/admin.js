@@ -27,12 +27,13 @@ function formatBytes(bytes) {
  * keeping print-grade resolution (up to 2480px) and guaranteed <= 5 MB.
  */
 async function compressSketchJpg(file, maxBytes = 5 * 1024 * 1024) {
+  const isPng = file?.type === 'image/png' || /\.png$/i.test(file?.name || '');
   const srcUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Gagal membaca berkas gambar JPG.'));
+      el.onerror = () => reject(new Error('Gagal membaca berkas gambar JPG/PNG.'));
       el.src = srcUrl;
     });
 
@@ -47,44 +48,74 @@ async function compressSketchJpg(file, maxBytes = 5 * 1024 * 1024) {
       h = Math.max(1, Math.round(h * ratio));
     }
 
-    const encodeAt = (width, height, quality) =>
+    // Keep sharp original PNG if already within dimension and size limits
+    if (isPng && file.size <= maxBytes && origW === w && origH === h) {
+      return {
+        file,
+        originalSize: file.size,
+        finalSize: file.size,
+        compressed: false,
+        width: origW,
+        height: origH,
+        origWidth: origW,
+        origHeight: origH,
+      };
+    }
+
+    const encodeAt = (width, height, quality, mime = 'image/jpeg') =>
       new Promise((resolve) => {
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, width, height);
+        if (mime === 'image/jpeg') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+        }
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, width, height);
-        canvas.toBlob((blob) => resolve(blob), 'image/jpeg', quality);
+        canvas.toBlob((blob) => resolve(blob), mime, quality);
       });
 
     let bestBlob = null;
     let bestW = w;
     let bestH = h;
+    let outExt = isPng ? '.png' : '.jpg';
+    let outMime = isPng ? 'image/png' : 'image/jpeg';
 
-    for (let pass = 0; pass < 4; pass++) {
-      for (const q of [0.86, 0.80, 0.74, 0.66, 0.58, 0.50]) {
-        const blob = await encodeAt(bestW, bestH, q);
-        if (!blob) continue;
-        bestBlob = blob;
-        if (blob.size <= maxBytes) break;
+    if (isPng) {
+      const pngBlob = await encodeAt(w, h, undefined, 'image/png');
+      if (pngBlob && pngBlob.size <= maxBytes) {
+        bestBlob = pngBlob;
+      } else {
+        outExt = '.jpg';
+        outMime = 'image/jpeg';
       }
-      if (bestBlob && bestBlob.size <= maxBytes) break;
-      bestW = Math.max(400, Math.round(bestW * 0.85));
-      bestH = Math.max(400, Math.round(bestH * 0.85));
     }
 
-    const baseName = String(file.name || 'sketsa.jpg').replace(/\.[^.]+$/, '') + '.jpg';
+    if (!bestBlob) {
+      for (let pass = 0; pass < 4; pass++) {
+        for (const q of [0.86, 0.80, 0.74, 0.66, 0.58, 0.50]) {
+          const blob = await encodeAt(bestW, bestH, q, 'image/jpeg');
+          if (!blob) continue;
+          bestBlob = blob;
+          if (blob.size <= maxBytes) break;
+        }
+        if (bestBlob && bestBlob.size <= maxBytes) break;
+        bestW = Math.max(400, Math.round(bestW * 0.85));
+        bestH = Math.max(400, Math.round(bestH * 0.85));
+      }
+    }
+
+    const baseName = String(file.name || 'sketsa.jpg').replace(/\.[^.]+$/, '') + outExt;
     const resized = origW !== bestW || origH !== bestH;
     const shouldKeepOriginal =
       file.size <= maxBytes && !resized && bestBlob && bestBlob.size >= file.size;
 
     const finalFile = shouldKeepOriginal
       ? file
-      : new File([bestBlob || file], baseName, { type: 'image/jpeg', lastModified: Date.now() });
+      : new File([bestBlob || file], baseName, { type: outMime, lastModified: Date.now() });
 
     return {
       file: finalFile,
@@ -1670,15 +1701,15 @@ export async function mountAdmin(container, { navigate, showToast }) {
       host.innerHTML = `
         <div class="panel-card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
-            <h2 style="margin:0;min-width:0;flex:1 1 200px;">${L('Tambah Sketsa Mewarnai (Gambar JPG)', 'Add Coloring Sketch (JPG Image)')}</h2>
+            <h2 style="margin:0;min-width:0;flex:1 1 200px;">${L('Tambah Sketsa Mewarnai (Gambar JPG / PNG)', 'Add Coloring Sketch (JPG / PNG Image)')}</h2>
             <button type="button" class="btn btn-sm" id="back-type-btn">← ${L('Ganti Tipe Koleksi', 'Change Collection Type')}</button>
           </div>
           <div id="sketch-upload-feedback"></div>
           <form id="upload-sketch-form">
             <div class="form-grid-2">
               <div class="form-group">
-                <label for="sk-file">${L('Gambar Sketsa JPG * (Otomatis dikompres, maks. 5 MB)', 'JPG Sketch Image * (Auto-compressed, max 5 MB)')}</label>
-                <input id="sk-file" name="sketchImage" type="file" accept=".jpg,.jpeg,image/jpeg" class="text-input" data-no-editor="1" required>
+                <label for="sk-file">${L('Gambar Sketsa JPG / PNG * (Otomatis dikompres, maks. 5 MB)', 'JPG / PNG Sketch Image * (Auto-compressed, max 5 MB)')}</label>
+                <input id="sk-file" name="sketchImage" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" class="text-input" data-no-editor="1" required>
                 <small style="color:var(--text-muted);font-family:var(--font-mono);font-size:0.75rem;">
                   ${L('Gambar asli langsung dipakai tanpa potong/edit & otomatis dikompres hingga ≤ 5 MB agar tetap tajam saat dicetak anak-anak.', 'Original image is kept uncropped and automatically compressed ≤ 5 MB for crisp kid-friendly printing.')}
                 </small>
@@ -4783,7 +4814,7 @@ export async function mountAdmin(container, { navigate, showToast }) {
                     <option value="tersembunyi" ${sk.status === 'tersembunyi' ? 'selected' : ''}>Tersembunyi</option>
                   </select>
                 </div>
-                <div class="form-group"><label>${L('Ganti Gambar JPG (Opsional — otomatis dikompres, maks. 5 MB)', 'Replace JPG Image (Optional — auto-compressed, max 5 MB)')}</label><input id="edit-sketch-file" name="sketchImage" type="file" accept=".jpg,.jpeg,image/jpeg" class="text-input" data-no-editor="1"></div>
+                <div class="form-group"><label>${L('Ganti Gambar JPG / PNG (Opsional — otomatis dikompres, maks. 5 MB)', 'Replace JPG / PNG Image (Optional — auto-compressed, max 5 MB)')}</label><input id="edit-sketch-file" name="sketchImage" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" class="text-input" data-no-editor="1"></div>
               </div>
               <div class="form-group"><label>Deskripsi</label><textarea name="description" class="textarea-input" rows="3">${esc(sk.description || '')}</textarea></div>
               <button type="submit" class="btn btn-primary">${L('Simpan Perubahan Sketsa', 'Save Sketch Changes')}</button>
