@@ -1682,7 +1682,7 @@ function renderMyLibrary() {
                         </div>
                       </div>
                       <a href="/baca/${esc(item.slug)}" data-link class="btn btn-sm pustaka-continue-btn">
-                        ${LL('Lanjut Baca', 'Continue Reading')} →
+                        <span>${LL('Lanjut Baca', 'Continue Reading')}</span> <span class="pustaka-btn-arrow" aria-hidden="true">→</span>
                       </a>
                     </div>
                   </article>
@@ -3613,9 +3613,9 @@ async function renderDonate() {
                          .map(
                            (d) => `
                          <tr>
-                           <td data-label="${DL('Tanggal', 'Date')}" style="font-family:var(--font-mono);white-space:nowrap;">${esc(d.donation_date)}</td>
+                           <td data-label="${DL('Tanggal', 'Date')}" style="font-family:var(--font-mono);">${esc(d.donation_date)}</td>
                            <td data-label="${DL('Donatur', 'Donor')}"><strong>${esc(d.donor_name)}</strong></td>
-                           <td data-label="${DL('Nominal', 'Amount')}" style="font-family:var(--font-mono);font-weight:700;color:var(--accent);white-space:nowrap;">${formatRp(d.amount)}</td>
+                           <td data-label="${DL('Nominal', 'Amount')}" style="font-family:var(--font-mono);font-weight:700;color:var(--accent);">${formatRp(d.amount)}</td>
                            <td data-label="${DL('Keterangan', 'Note')}">${esc(d.note || '—')}</td>
                          </tr>
                        `
