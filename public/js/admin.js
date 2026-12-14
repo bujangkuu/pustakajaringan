@@ -744,32 +744,43 @@ export async function mountAdmin(container, { navigate, showToast }) {
     if (state.auth.pending2fa) state.authMode = '2fa';
   }
 
-  async function loadCmsData() {
-    const baseCalls = [
-      api.adminDashboard(),
-      api.adminBooks({ status: state.statusFilter, q: state.searchQuery }),
-      api.adminFilms({ status: state.statusFilter, q: state.searchQuery }),
-      api.adminSketches({ status: state.statusFilter, q: state.searchQuery }),
-      api.getCategories(''),
-      api.getBranding(),
-    ];
-    if (isMaster()) {
-      baseCalls.push(api.adminAccounts(), api.adminAuditLogs(100));
-    }
+  let activeCmsLoadPromise = null;
 
-    const results = await Promise.all(baseCalls);
-    state.dashboard = results[0];
-    state.books = results[1].books;
-    state.films = results[2].films;
-    state.sketches = results[3].sketches || [];
-    state.categories = results[4].categories;
-    state.branding = results[5];
-    if (isMaster()) {
-      state.accounts = results[6].accounts;
-      state.auditLogs = results[7].logs;
-    } else {
-      state.accounts = [];
-      state.auditLogs = [];
+  async function loadCmsData() {
+    if (activeCmsLoadPromise) return activeCmsLoadPromise;
+    activeCmsLoadPromise = (async () => {
+      const baseCalls = [
+        api.adminDashboard(),
+        api.adminBooks({ status: state.statusFilter, q: state.searchQuery }),
+        api.adminFilms({ status: state.statusFilter, q: state.searchQuery }),
+        api.adminSketches({ status: state.statusFilter, q: state.searchQuery }),
+        api.getCategories(''),
+        api.getBranding(),
+      ];
+      if (isMaster()) {
+        baseCalls.push(api.adminAccounts(), api.adminAuditLogs(100));
+      }
+
+      const results = await Promise.all(baseCalls);
+      state.dashboard = results[0];
+      state.books = results[1].books;
+      state.films = results[2].films;
+      state.sketches = results[3].sketches || [];
+      state.categories = results[4].categories;
+      state.branding = results[5];
+      if (isMaster()) {
+        state.accounts = results[6].accounts;
+        state.auditLogs = results[7].logs;
+      } else {
+        state.accounts = [];
+        state.auditLogs = [];
+      }
+    })();
+
+    try {
+      return await activeCmsLoadPromise;
+    } finally {
+      activeCmsLoadPromise = null;
     }
   }
 
