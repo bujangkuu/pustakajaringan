@@ -1,93 +1,172 @@
 // =========================================================================
-// Global Editorial Zine Loading / Upload Progress Modal
+// Global Editorial Zine Loading / Upload Progress Modal (ZineServerLoadingModal)
 // =========================================================================
 const SILENT_ENDPOINTS = ['/read', '/watch', '/share', '/view', '/api/music/current'];
 let activeLoadingCount = 0;
 let slowHintTimer = null;
 let loadingEls = null;
+let loadingGsapCtx = null;
+
+function isEnLang() {
+  try {
+    return localStorage.getItem('abt_lang') === 'en';
+  } catch {
+    return false;
+  }
+}
+
+function stepIconSvg(state) {
+  if (state === 'done') {
+    return `<svg class="pj-step-ico is-done" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8.5 12.5l2.3 2.3 4.7-5.1" fill="none" stroke="#FAF7F2" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+  if (state === 'active') {
+    return `<svg class="pj-step-ico is-active" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`;
+  }
+  return `<svg class="pj-step-ico is-pending" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>`;
+}
+
+function renderLoadingSteps(steps) {
+  if (!loadingEls?.stepsRow) return;
+  const list = Array.isArray(steps) && steps.length > 0 ? steps : [
+    { label: isEnLang() ? 'Reading file' : 'Membaca berkas', state: 'done' },
+    { label: isEnLang() ? 'Preparing data' : 'Menyiapkan data', state: 'done' },
+    { label: isEnLang() ? 'Sending to server...' : 'Mengirim ke server...', state: 'active' },
+  ];
+  loadingEls.stepsRow.innerHTML = list
+    .map(
+      (s) =>
+        `<span class="pj-loading-step ${s.state === 'done' ? 'is-done' : s.state === 'active' ? 'is-active' : ''}">${stepIconSvg(s.state)}<span>${String(s.label || '')}</span></span>`
+    )
+    .join('');
+}
 
 function ensureLoadingModal() {
   if (loadingEls && document.body.contains(loadingEls.backdrop)) return loadingEls;
+  const en = isEnLang();
   const backdrop = document.createElement('div');
   backdrop.id = 'pj-global-loading-modal';
   backdrop.className = 'pj-loading-backdrop hidden';
-  backdrop.setAttribute('role', 'status');
-  backdrop.setAttribute('aria-live', 'polite');
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+  backdrop.setAttribute('aria-labelledby', 'pj-loading-title');
   backdrop.innerHTML = `
     <div class="pj-loading-card">
-      <div class="pj-loading-head">
-        <div class="pj-loading-spinner" aria-hidden="true"></div>
-        <div style="min-width:0;flex:1;">
-          <div class="pj-loading-kicker">PUSTAKA JARINGAN • SERVER</div>
-          <h3 class="pj-loading-title" id="pj-loading-title">Memproses permintaan...</h3>
+      <div class="pj-loading-top-pill">✦ ${en ? 'PUSTAKA JARINGAN • SERVER PROCESS' : 'PUSTAKA JARINGAN • PROSES SERVER'} ✦</div>
+
+      <div class="pj-loading-emblem-wrap" aria-hidden="true">
+        <svg class="pj-loading-orbit" viewBox="0 0 220 220" fill="none">
+          <circle cx="110" cy="110" r="102" stroke="currentColor" stroke-width="1" stroke-dasharray="44 18 14 22" opacity="0.24"/>
+          <circle cx="110" cy="110" r="90" stroke="currentColor" stroke-width="1" stroke-dasharray="62 28" opacity="0.18"/>
+        </svg>
+        <div class="pj-loading-emblem-medallion">
+          <img src="/assets/favicon-512.png" alt="Pustaka Jaringan" class="pj-loading-emblem-img">
         </div>
       </div>
-      <p class="pj-loading-desc" id="pj-loading-desc">Menyinkronkan data dengan server...</p>
+
+      <h3 class="pj-loading-title" id="pj-loading-title">${en ? 'Processing...' : 'Sedang Memproses...'}</h3>
+      <p class="pj-loading-desc" id="pj-loading-desc">${en ? 'Syncing data & files with Pustaka Jaringan server...' : 'Menyinkronkan data & berkas dengan server Pustaka Jaringan...'}</p>
+
+      <div class="pj-loading-progress-head" id="pj-loading-progress-head">${en ? 'Connecting...' : 'Menghubungi server...'}</div>
       <div class="pj-loading-bar-wrap">
         <div class="pj-loading-bar-fill is-indeterminate" id="pj-loading-bar"></div>
       </div>
-      <div class="pj-loading-meta">
-        <span id="pj-loading-status">Mohon tunggu...</span>
-        <span id="pj-loading-pct"></span>
+
+      <div class="pj-loading-steps" id="pj-loading-steps"></div>
+
+      <div class="pj-loading-note-box" id="pj-loading-note-box">
+        <div class="pj-loading-note-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 5a2 2 0 0 1 2-2h6a3 3 0 0 1 3 3v14a2 2 0 0 0-2-2H4a2 2 0 0 1-2-2V5z"/>
+            <path d="M22 5a2 2 0 0 0-2-2h-6a3 3 0 0 0-3 3v14a2 2 0 0 1 2-2h7a2 2 0 0 0 2-2V5z"/>
+          </svg>
+        </div>
+        <div class="pj-loading-note-text" id="pj-loading-note-text">
+          <strong>${en ? 'COLLECTIVE NOTE:' : 'CATATAN KOLEKTIF:'}</strong>
+          ${en
+            ? 'Processing large files (PDF/images) or network sync may take a little longer. Please do not close or reload this page...'
+            : 'Pemrosesan berkas besar (PDF/gambar) atau koneksi jaringan membutuhkan waktu sedikit lebih lama. Harap jangan tutup atau muat ulang halaman ini...'}
+        </div>
       </div>
-      <div class="pj-loading-slow-note hidden" id="pj-loading-slow">
-        Koneksi atau pemrosesan berkas besar membutuhkan waktu sedikit lebih lama. Jangan tutup halaman ini...
-      </div>
+
+      <div class="pj-loading-footer">✦ ${en ? 'From the streets for public knowledge' : 'Dari jalanan untuk pengetahuan publik'} ✦</div>
     </div>
   `;
   document.body.appendChild(backdrop);
   loadingEls = {
     backdrop,
     card: backdrop.querySelector('.pj-loading-card'),
+    emblem: backdrop.querySelector('.pj-loading-emblem-medallion'),
+    orbit: backdrop.querySelector('.pj-loading-orbit'),
     title: backdrop.querySelector('#pj-loading-title'),
     desc: backdrop.querySelector('#pj-loading-desc'),
+    progressHead: backdrop.querySelector('#pj-loading-progress-head'),
     bar: backdrop.querySelector('#pj-loading-bar'),
-    status: backdrop.querySelector('#pj-loading-status'),
-    pct: backdrop.querySelector('#pj-loading-pct'),
-    slow: backdrop.querySelector('#pj-loading-slow'),
+    stepsRow: backdrop.querySelector('#pj-loading-steps'),
+    noteBox: backdrop.querySelector('#pj-loading-note-box'),
   };
   return loadingEls;
 }
 
-function showGlobalLoading({ title, desc, pct = null, status = 'Mohon tunggu...' } = {}) {
+function startLoadingMotion(els) {
+  if (loadingGsapCtx) {
+    try { loadingGsapCtx.revert(); } catch {}
+    loadingGsapCtx = null;
+  }
+  if (!window.gsap || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  loadingGsapCtx = window.gsap.context(() => {
+    window.gsap.fromTo(
+      els.card,
+      { opacity: 0, y: 12, scale: 0.97 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.24, ease: 'power2.out' }
+    );
+    if (els.emblem) {
+      window.gsap.to(els.emblem, {
+        y: -4,
+        rotation: 1.4,
+        duration: 2.2,
+        repeat: -1,
+        yoyo: true,
+        ease: 'sine.inOut',
+      });
+    }
+    if (els.orbit) {
+      window.gsap.to(els.orbit, {
+        rotation: 360,
+        duration: 28,
+        repeat: -1,
+        ease: 'none',
+      });
+    }
+  }, els.backdrop);
+}
+
+function showGlobalLoading({ title, desc, pct = null, status = '', steps = null } = {}) {
   if (typeof document === 'undefined' || !document.body) return () => {};
+  const en = isEnLang();
   const els = ensureLoadingModal();
   activeLoadingCount += 1;
   const wasHidden = els.backdrop.classList.contains('hidden');
-  els.title.textContent = title || 'Memproses permintaan...';
-  els.desc.textContent = desc || 'Menyinkronkan data dengan server...';
-  els.status.textContent = status;
+
+  els.title.textContent = title || (en ? 'Processing...' : 'Sedang Memproses...');
+  els.desc.textContent =
+    desc || (en ? 'Syncing data & files with Pustaka Jaringan server...' : 'Menyinkronkan data & berkas dengan server Pustaka Jaringan...');
+
   if (typeof pct === 'number' && !Number.isNaN(pct)) {
+    const safePct = Math.max(0, Math.min(100, Math.round(pct)));
     els.bar.classList.remove('is-indeterminate');
-    els.bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-    els.pct.textContent = `${Math.round(pct)}%`;
+    els.bar.style.width = `${safePct}%`;
+    els.progressHead.textContent = status ? `${safePct}% • ${status}` : `${safePct}%`;
   } else {
     els.bar.classList.add('is-indeterminate');
-    els.pct.textContent = '';
+    els.progressHead.textContent = status || (en ? 'Syncing with server...' : 'Menghubungi server...');
   }
+
+  renderLoadingSteps(steps);
 
   if (wasHidden) {
-    els.slow.classList.add('hidden');
     els.backdrop.classList.remove('hidden');
-    if (
-      window.gsap &&
-      !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      window.gsap.killTweensOf(els.card);
-      window.gsap.fromTo(
-        els.card,
-        { opacity: 0, y: 10, scale: 0.98 },
-        { opacity: 1, y: 0, scale: 1, duration: 0.2, ease: 'power2.out' }
-      );
-    }
+    startLoadingMotion(els);
   }
-
-  clearTimeout(slowHintTimer);
-  slowHintTimer = setTimeout(() => {
-    if (activeLoadingCount > 0 && loadingEls) {
-      loadingEls.slow.classList.remove('hidden');
-    }
-  }, 5000);
 
   let closed = false;
   return () => {
@@ -96,26 +175,37 @@ function showGlobalLoading({ title, desc, pct = null, status = 'Mohon tunggu...'
     activeLoadingCount = Math.max(0, activeLoadingCount - 1);
     if (activeLoadingCount === 0 && loadingEls) {
       clearTimeout(slowHintTimer);
-      if (window.gsap) window.gsap.killTweensOf(loadingEls.card);
+      if (loadingGsapCtx) {
+        try { loadingGsapCtx.revert(); } catch {}
+        loadingGsapCtx = null;
+      }
       loadingEls.backdrop.classList.add('hidden');
-      loadingEls.slow.classList.add('hidden');
     }
   };
 }
 
-function updateGlobalLoading({ title, desc, pct, status } = {}) {
+function updateGlobalLoading({ title, desc, pct, status, steps } = {}) {
   if (!loadingEls || loadingEls.backdrop.classList.contains('hidden')) return;
   if (title !== undefined) loadingEls.title.textContent = title;
   if (desc !== undefined) loadingEls.desc.textContent = desc;
-  if (status !== undefined) loadingEls.status.textContent = status;
   if (typeof pct === 'number' && !Number.isNaN(pct)) {
+    const safePct = Math.max(0, Math.min(100, Math.round(pct)));
     loadingEls.bar.classList.remove('is-indeterminate');
-    loadingEls.bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-    loadingEls.pct.textContent = `${Math.round(pct)}%`;
+    loadingEls.bar.style.width = `${safePct}%`;
+    loadingEls.progressHead.textContent = status ? `${safePct}% • ${status}` : `${safePct}%`;
   } else if (pct === null) {
     loadingEls.bar.classList.add('is-indeterminate');
-    loadingEls.pct.textContent = '';
+    if (status !== undefined) loadingEls.progressHead.textContent = status;
+  } else if (status !== undefined) {
+    loadingEls.progressHead.textContent = status;
   }
+  if (steps !== undefined) {
+    renderLoadingSteps(steps);
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.pjLoading = { show: showGlobalLoading, update: updateGlobalLoading };
 }
 
 function buildHttpError(status, data) {
@@ -133,11 +223,19 @@ function buildHttpError(status, data) {
 
 function uploadWithProgress(url, options) {
   return new Promise((resolve, reject) => {
+    const en = isEnLang();
     const closeLoading = showGlobalLoading({
-      title: 'Mengunggah ke Server...',
-      desc: 'Sedang mengirim berkas dan data ke server Pustaka Jaringan.',
+      title: en ? 'Processing...' : 'Sedang Memproses...',
+      desc: en
+        ? 'Syncing data & files with Pustaka Jaringan server...'
+        : 'Menyinkronkan data & berkas dengan server Pustaka Jaringan...',
       pct: 2,
-      status: 'Memulai unggahan...',
+      status: en ? 'Uploading & Processing...' : 'Mengunggah & Memproses...',
+      steps: [
+        { label: en ? 'Reading file' : 'Membaca berkas', state: 'done' },
+        { label: en ? 'Preparing upload' : 'Menyiapkan berkas', state: 'done' },
+        { label: en ? 'Sending to server...' : 'Mengirim ke server...', state: 'active' },
+      ],
     });
 
     const xhr = new XMLHttpRequest();
@@ -159,14 +257,23 @@ function uploadWithProgress(url, options) {
         const totalMb = (ev.total / (1024 * 1024)).toFixed(1);
         updateGlobalLoading({
           pct: shownPct,
-          status: `${loadedMb} MB / ${totalMb} MB terkirim`,
+          status: en
+            ? `Uploading (${loadedMb} / ${totalMb} MB)...`
+            : `Mengunggah (${loadedMb} / ${totalMb} MB)...`,
         });
         if (rawPct >= 100) {
           updateGlobalLoading({
-            title: 'Memproses di Server...',
-            desc: 'Berkas sudah terkirim. Server sedang memvalidasi & menyimpan data...',
-            pct: null,
-            status: 'Menyimpan ke arsip...',
+            title: en ? 'Processing on Server...' : 'Memproses di Server...',
+            desc: en
+              ? 'Files received. Validating & saving to archive...'
+              : 'Berkas terkirim. Server sedang memvalidasi & menyimpan ke arsip...',
+            pct: 98,
+            status: en ? 'Saving to archive...' : 'Menyimpan ke arsip...',
+            steps: [
+              { label: en ? 'Reading file' : 'Membaca berkas', state: 'done' },
+              { label: en ? 'Sent to server' : 'Terkirim ke server', state: 'done' },
+              { label: en ? 'Saving archive...' : 'Menyimpan arsip...', state: 'active' },
+            ],
           });
         }
       }
@@ -174,10 +281,17 @@ function uploadWithProgress(url, options) {
 
     xhr.upload.onload = () => {
       updateGlobalLoading({
-        title: 'Memproses di Server...',
-        desc: 'Berkas sudah terkirim. Server sedang memvalidasi & menyimpan data...',
-        pct: null,
-        status: 'Menyimpan ke arsip...',
+        title: en ? 'Processing on Server...' : 'Memproses di Server...',
+        desc: en
+          ? 'Files received. Validating & saving to archive...'
+          : 'Berkas terkirim. Server sedang memvalidasi & menyimpan ke arsip...',
+        pct: 98,
+        status: en ? 'Saving to archive...' : 'Menyimpan ke arsip...',
+        steps: [
+          { label: en ? 'Reading file' : 'Membaca berkas', state: 'done' },
+          { label: en ? 'Sent to server' : 'Terkirim ke server', state: 'done' },
+          { label: en ? 'Saving archive...' : 'Menyimpan arsip...', state: 'active' },
+        ],
       });
     };
 
