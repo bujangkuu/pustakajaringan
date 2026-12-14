@@ -1901,7 +1901,7 @@ body.fb-overlay-open {
 /* Top Floating Bar */
 .fb-topbar {
   position: relative;
-  z-index: 40;
+  z-index: 50;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1943,6 +1943,8 @@ body.fb-overlay-open {
 
 /* AnyFlip-style Centered Dark Glass Capsule */
 .fb-capsule {
+  position: relative;
+  z-index: 30;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1954,6 +1956,15 @@ body.fb-overlay-open {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
   flex-wrap: wrap;
   justify-content: center;
+}
+
+.fb-capsule.is-popover-open {
+  z-index: 80;
+}
+
+.fb-goto-pill {
+  position: relative;
+  z-index: 10;
 }
 
 .fb-tool-btn {
@@ -2159,9 +2170,17 @@ body.fb-overlay-open {
 }
 
 .fb-stage.fb-zoomed {
-  overflow: auto;
+  overflow: auto !important;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
   align-items: flex-start;
   justify-content: flex-start;
+  cursor: grab;
+}
+
+.fb-stage.fb-zoomed.is-dragging {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .fb-viewport {
@@ -2176,11 +2195,14 @@ body.fb-overlay-open {
 }
 
 .fb-stage.fb-zoomed .fb-viewport {
-  width: auto;
-  height: auto;
+  display: block;
+  width: max-content;
   min-width: 100%;
+  max-width: none;
+  height: auto;
   min-height: 100%;
-  padding: 16px;
+  padding: 20px 16px;
+  box-sizing: border-box;
 }
 
 .fb-book-zoom-wrap {
@@ -2190,6 +2212,21 @@ body.fb-overlay-open {
   filter:
     drop-shadow(0 26px 46px rgba(20, 18, 16, 0.36))
     drop-shadow(0 8px 16px rgba(20, 18, 16, 0.22));
+}
+
+.fb-stage.fb-zoomed .fb-book-zoom-wrap {
+  margin: 0 auto;
+  touch-action: pan-x pan-y !important;
+}
+
+.fb-stage.fb-zoomed .stf__parent,
+.fb-stage.fb-zoomed .stf__wrapper,
+.fb-stage.fb-zoomed .fb-page {
+  touch-action: pan-x pan-y !important;
+}
+
+.fb-stage.fb-zoomed .fb-side-arrow {
+  opacity: 0.65;
 }
 
 [data-theme='dark'] .fb-book-zoom-wrap {
@@ -10703,7 +10740,7 @@ body {
   top: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 60;
+  z-index: 120;
   width: 228px;
   padding: 12px;
   background: #FAF7F2;

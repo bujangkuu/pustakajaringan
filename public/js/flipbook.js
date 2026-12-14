@@ -358,6 +358,10 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
     if (!autoPlayPopover || !autoPlayCfgBtn) return;
     autoPlayPopover.classList.toggle('hidden', !open);
     autoPlayCfgBtn.setAttribute('aria-expanded', String(open));
+    autoPlayCfgBtn.closest('.fb-capsule')?.classList.toggle('is-popover-open', open);
+    if (open && gotoInput && document.activeElement === gotoInput) {
+      gotoInput.blur();
+    }
     const g = window.gsap;
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (open && g && !reduce) {
@@ -722,6 +726,7 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
       state.pageNodes.push(pageEl);
     }
 
+    const isZoomed = state.zoom > 1.02;
     const pageFlip = new state.PageFlipCtor(mountEl, {
       width: geom.pageW,
       height: geom.pageH,
@@ -737,11 +742,12 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
       maxShadowOpacity: 0.48,
       flippingTime: 680,
       startPage: state.currentIndex,
-      showPageCorners: true,
+      showPageCorners: !isZoomed,
       mobileScrollSupport: false,
       swipeDistance: 25,
       clickEventForward: false,
-      useMouseEvents: true,
+      // Disable PageFlip drag interception while zoomed so touch & mouse pan freely across top/middle/bottom
+      useMouseEvents: !isZoomed,
     });
 
     pageFlip.on('init', (e) => {
@@ -816,12 +822,29 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
     }
   }
 
-  function adjustZoom(delta) {
+  async function adjustZoom(delta) {
     const nextZoom = Math.max(0.75, Math.min(1.85, Number((state.zoom + delta * 0.15).toFixed(2))));
     if (nextZoom === state.zoom) return;
+    const maxScrollX = Math.max(1, stageEl.scrollWidth - stageEl.clientWidth);
+    const maxScrollY = Math.max(1, stageEl.scrollHeight - stageEl.clientHeight);
+    const ratioX = state.zoom > 1.02 ? stageEl.scrollLeft / maxScrollX : 0.5;
+    const ratioY = state.zoom > 1.02 ? stageEl.scrollTop / maxScrollY : 0;
+
     state.zoom = nextZoom;
     zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`;
-    buildPageFlip();
+    await buildPageFlip();
+
+    if (state.zoom > 1.02) {
+      requestAnimationFrame(() => {
+        const nextMaxX = Math.max(0, stageEl.scrollWidth - stageEl.clientWidth);
+        const nextMaxY = Math.max(0, stageEl.scrollHeight - stageEl.clientHeight);
+        stageEl.scrollLeft = Math.round(nextMaxX * ratioX);
+        stageEl.scrollTop = Math.round(nextMaxY * ratioY);
+      });
+    } else {
+      stageEl.scrollLeft = 0;
+      stageEl.scrollTop = 0;
+    }
   }
 
   // Lazy-loaded Thumbnail Grid (uses IntersectionObserver so 100+ page books stay snappy)
@@ -1158,6 +1181,40 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onWindowResize);
 
+  // Desktop mouse drag-to-pan across top/middle/bottom when zoomed > 100%
+  let dragPanActive = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragStartScrollLeft = 0;
+  let dragStartScrollTop = 0;
+
+  const onStageMouseDown = (e) => {
+    if (state.zoom <= 1.02 || e.button !== 0) return;
+    if (e.target.closest('button, a, input')) return;
+    dragPanActive = true;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    dragStartScrollLeft = stageEl.scrollLeft;
+    dragStartScrollTop = stageEl.scrollTop;
+    stageEl.classList.add('is-dragging');
+  };
+
+  const onStageMouseMove = (e) => {
+    if (!dragPanActive) return;
+    stageEl.scrollLeft = dragStartScrollLeft - (e.clientX - dragStartX);
+    stageEl.scrollTop = dragStartScrollTop - (e.clientY - dragStartY);
+  };
+
+  const onStageMouseUp = () => {
+    if (!dragPanActive) return;
+    dragPanActive = false;
+    stageEl.classList.remove('is-dragging');
+  };
+
+  stageEl.addEventListener('mousedown', onStageMouseDown);
+  window.addEventListener('mousemove', onStageMouseMove);
+  window.addEventListener('mouseup', onStageMouseUp);
+
   activeFlipbookCleanup = () => {
     state.destroyed = true;
     stopAutoPlay();
@@ -1171,6 +1228,9 @@ export async function mountFlipbook(container, book, { mode = 'embedded', naviga
     document.removeEventListener('visibilitychange', onVisChangeAp);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onWindowResize);
+    stageEl.removeEventListener('mousedown', onStageMouseDown);
+    window.removeEventListener('mousemove', onStageMouseMove);
+    window.removeEventListener('mouseup', onStageMouseUp);
     if (document.fullscreenElement === shell) {
       document.exitFullscreen().catch(() => {});
     }
