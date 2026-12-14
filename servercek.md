@@ -120,6 +120,17 @@ Data production disimpan **di luar** folder kode Git agar aman dan tidak pernah 
   ls -lh /var/lib/pustaka-jaringan/uploads/books
   ```
 
+### Akses Live Database GUI (`sqlite-web` via SSH Tunnel)
+Untuk membuka & memantau isi database produksi **secara real-time** di browser laptop (hanya bind di `127.0.0.1:8090`, tidak terbuka ke publik):
+
+1. Jalankan di **Command Prompt** laptop *(biarkan terbuka selama mengakses)*:
+   ```cmd
+   ssh -p 2222 -N -L 8090:127.0.0.1:8090 root@31.97.49.37
+   ```
+2. Buka di browser: `http://localhost:8090`
+3. Tekan `Ctrl + C` di Command Prompt setelah selesai.
+*(Cek/restart service di VPS jika perlu: `systemctl status pusjar-sqlite-web`.)*
+
 ### Backup Cepat Database
 Salin cadangan `arsip.sqlite` dengan aman langsung di server:
 
