@@ -139,7 +139,15 @@ export function validateFileMagicBytes(filePath, kind) {
       if (buf.subarray(4, 8).toString('ascii') === 'ftyp') {
         return { ok: true, detected: 'm4a' };
       }
-      return { ok: false, error: 'Signature audio tidak valid. Gunakan berkas MP3, OGG, WAV, atau M4A asli.' };
+      // WebM / Matroska (EBML): 1A 45 DF A3 (sering dipakai converter YouTube ke MP3)
+      if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+        return { ok: true, detected: 'webm' };
+      }
+      // FLAC: fLaC
+      if (buf.subarray(0, 4).toString('ascii') === 'fLaC') {
+        return { ok: true, detected: 'flac' };
+      }
+      return { ok: false, error: 'Signature audio tidak valid. Gunakan berkas MP3, OGG, WAV, M4A, atau WebM asli.' };
     }
 
     if (kind === 'image') {

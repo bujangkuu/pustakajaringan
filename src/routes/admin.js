@@ -135,7 +135,7 @@ const storage = multer.diskStorage({
     if (file.fieldname === 'sketchImage') {
       allowedExt = rawExt === '.png' ? '.png' : '.jpg';
     } else if (file.fieldname === 'audioFile') {
-      allowedExt = ['.mp3', '.ogg', '.wav', '.m4a'].includes(rawExt) ? rawExt : '.mp3';
+      allowedExt = ['.mp3', '.ogg', '.wav', '.m4a', '.webm', '.flac'].includes(rawExt) ? rawExt : '.mp3';
     } else if (isImageField) {
       allowedExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(rawExt)
         ? rawExt === '.jpeg'
@@ -202,10 +202,10 @@ function createUploadMiddleware(maxMbLimit = 50) {
       }
       if (file.fieldname === 'audioFile') {
         const ext = path.extname(file.originalname || '').toLowerCase();
-        if (['.mp3', '.ogg', '.wav', '.m4a'].includes(ext) || /^audio\//i.test(file.mimetype || '')) {
+        if (['.mp3', '.ogg', '.wav', '.m4a', '.webm', '.flac'].includes(ext) || /^audio\//i.test(file.mimetype || '')) {
           return cb(null, true);
         }
-        return cb(new Error('Format musik harus MP3, OGG, WAV, atau M4A.'));
+        return cb(new Error('Format musik harus MP3, OGG, WAV, M4A, atau WebM.'));
       }
       if (['cover', 'poster', 'avatar', 'logo', 'qrisImage', 'galleryPhoto'].includes(file.fieldname)) {
         if (/^image\/(jpeg|png|webp)$/.test(file.mimetype)) {
