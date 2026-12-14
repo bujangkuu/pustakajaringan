@@ -2044,7 +2044,8 @@ async function renderCollectives(name = '') {
     }
 
     const params = new URLSearchParams(window.location.search);
-    const activeTab = params.get('tab') || 'all'; // all | books | films | sketches
+    const activeTab = params.get('tab') || 'all'; // all | books | films | sketches | gallery
+    const totalAllItems = books.length + films.length + sketches.length + gallery.length;
     document.title = `${collective.name} | ${L('Kolektif', 'Collectives')} — ${cachedBranding?.site_name || 'Pustaka Jaringan'}`;
 
     const roleBadge =
@@ -2191,15 +2192,15 @@ async function renderCollectives(name = '') {
 
       <section class="container" style="margin-top:26px;">
         <div class="pill-strip" style="margin-bottom:22px;">
-          <button type="button" class="pill ${activeTab === 'all' ? 'active' : ''}" data-col-tab="all">${L('Semua', 'All')} (${collective.total_items})</button>
-          <button type="button" class="pill ${activeTab === 'books' ? 'active' : ''}" data-col-tab="books">${L('Buku', 'Books')} (${collective.book_count})</button>
-          <button type="button" class="pill ${activeTab === 'films' ? 'active' : ''}" data-col-tab="films">${L('Film', 'Films')} (${collective.film_count})</button>
+          <button type="button" class="pill ${activeTab === 'all' ? 'active' : ''}" data-col-tab="all">${L('Semua', 'All')} (${totalAllItems})</button>
+          <button type="button" class="pill ${activeTab === 'books' ? 'active' : ''}" data-col-tab="books">${L('Buku', 'Books')} (${books.length})</button>
+          <button type="button" class="pill ${activeTab === 'films' ? 'active' : ''}" data-col-tab="films">${L('Film', 'Films')} (${films.length})</button>
           ${sketches.length > 0 ? `<button type="button" class="pill ${activeTab === 'sketches' ? 'active' : ''}" data-col-tab="sketches">${L('Sketsa Mewarnai', 'Coloring Sketches')} (${sketches.length})</button>` : ''}
           <button type="button" class="pill ${activeTab === 'gallery' ? 'active' : ''}" data-col-tab="gallery">${L('Galeri', 'Gallery')} (${gallery.length})</button>
         </div>
 
         ${
-          activeTab !== 'gallery' && collective.total_items === 0 && gallery.length === 0
+          activeTab !== 'gallery' && totalAllItems === 0
             ? `<div class="empty-state"><h3>${L('Belum ada koleksi publik', 'No public items yet')}</h3><p>${L('Kolektif ini belum menerbitkan buku, film, sketsa, atau foto kegiatan publik.', 'This collective has not published any public books, films, sketches, or gallery photos yet.')}</p></div>`
             : ''
         }
