@@ -6,8 +6,10 @@ Dokumen ringkas perintah harian untuk mengakses VPS, menjalankan/merestart serve
 
 ## 1. Masuk ke Server VPS dari Terminal Laptop (CMD / PowerShell)
 
+Server aktif saat ini: **`31.97.49.37`** (`srv1789771.hstgr.cloud`, SSH port **`2222`**):
+
 ```cmd
-ssh root@72.62.125.69
+ssh -p 2222 root@31.97.49.37
 ```
 
 Untuk keluar kembali ke terminal laptop:
@@ -17,6 +19,13 @@ exit
 ```
 
 *(Untuk menjalankan server secara lokal di laptop Windows, masuk ke folder proyek lalu jalankan `node server.js`, buka `http://localhost:3000`.)*
+
+### Cek Port & Firewall Server (`root@srv1789771:~#`)
+Cek port yang aktif dipakai container, port SSH (`2222`), Nginx (`80`/`443`), dan port Pustaka Jaringan (`3100`):
+
+```bash
+ufw status ; docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}" ; lsof -i :3100 -i :80 -i :443 -i :2222
+```
 
 ---
 
@@ -117,7 +126,7 @@ Salin cadangan `arsip.sqlite` dengan aman langsung di server:
 ```bash
 sqlite3 /var/lib/pustaka-jaringan/data/arsip.sqlite ".backup '/root/arsip-backup.sqlite'"
 ```
-*(Atau unduh JSON backup langsung dari CMS Master → tombol **Unduh Backup JSON**, lalu tarik ke laptop via `scp root@72.62.125.69:/var/lib/pustaka-jaringan/data/arsip.sqlite .` dari CMD laptop).*
+*(Atau unduh JSON backup langsung dari CMS Master → tombol **Unduh Backup JSON**, lalu tarik ke laptop via `scp -P 2222 root@31.97.49.37:/var/lib/pustaka-jaringan/data/arsip.sqlite .` dari CMD laptop).*
 
 ---
 
@@ -129,13 +138,13 @@ curl http://127.0.0.1:3100/api/branding
 curl -I http://127.0.0.1:3100/sitemap.xml
 ```
 
-Akses publik domain: `https://pusjar.id` (atau sementara sebelum SSL: `http://pusjar.id:3100` / `http://72.62.125.69:3100`)
+Akses publik domain: `https://pusjar.id` (atau sementara sebelum SSL: `http://pusjar.id:3100` / `http://31.97.49.37:3100`)
 
 ---
 
 ## 7. Aktivasi HTTPS & Tanpa Port (`https://pusjar.id`)
 
-Setelah DNS `pusjar.id` mengarah ke `72.62.125.69`, jalankan di SSH VPS untuk memasang Nginx + SSL gratis (Certbot):
+Setelah DNS `pusjar.id` mengarah ke `31.97.49.37`, jalankan di SSH VPS untuk memasang Nginx + SSL gratis (Certbot):
 
 ```bash
 apt update && apt install -y nginx certbot python3-certbot-nginx
@@ -143,7 +152,7 @@ cat > /etc/nginx/sites-available/pusjar.id <<'EOF'
 server {
     listen 80;
     server_name pusjar.id www.pusjar.id;
-    client_max_body_size 60M;
+    client_max_body_size 250M;
 
     location / {
         proxy_pass http://127.0.0.1:3100;
