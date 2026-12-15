@@ -131,6 +131,27 @@ Untuk membuka & memantau isi database produksi **secara real-time** di browser l
 3. Tekan `Ctrl + C` di Command Prompt setelah selesai.
 *(Cek/restart service di VPS jika perlu: `systemctl status pusjar-sqlite-web`.)*
 
+#### Memberi Akses `http://localhost:8090` ke Laptop Teman (Mode Terbatas Aman)
+1. **Di laptop teman**, buat SSH key (jika belum punya) lalu ambil **public key** (`.pub`):
+   - Windows:
+     ```cmd
+     ssh-keygen -t ed25519 -C "laptop-teman"
+     type %USERPROFILE%\.ssh\id_ed25519.pub
+     ```
+   - Mac / Linux:
+     ```bash
+     ssh-keygen -t ed25519 -C "laptop-teman" && cat ~/.ssh/id_ed25519.pub
+     ```
+2. **Di VPS (`root@srv1789771:~#`)**, daftarkan key teman dengan mode terbatas *(hanya bisa tunnel port `8090`, tidak bisa buka shell/terminal VPS)*:
+   ```bash
+   echo 'restrict,port-forwarding,permitopen="127.0.0.1:8090" ISI_PUBLIC_KEY_TEMAN' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+   ```
+3. **Di laptop teman**, jalankan tunnel yang sama lalu buka `http://localhost:8090`:
+   ```cmd
+   ssh -p 2222 -N -L 8090:127.0.0.1:8090 root@31.97.49.37
+   ```
+*(Untuk mencabut akses teman kapan saja, hapus baris key teman dari `/root/.ssh/authorized_keys` di VPS.)*
+
 ### Backup Cepat Database
 Salin cadangan `arsip.sqlite` dengan aman langsung di server:
 
