@@ -5398,17 +5398,20 @@ export async function mountAdmin(container, { navigate, showToast }) {
                 ? `<div class="empty-state" style="padding:20px;">${L('Belum ada lagu yang diunggah. Unggah berkas audio di samping untuk mulai memutar musik latar.', 'No tracks uploaded yet. Upload an audio file to enable background music.')}</div>`
                 : tracks
                     .map(
-                      (tr) => `
+                      (tr, idx) => `
                   <div class="collective-control-row" style="flex-direction:column;align-items:stretch;gap:10px;min-width:0;max-width:100%;">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;max-width:100%;">
                       <div style="min-width:0;flex:1 1 180px;overflow-wrap:break-word;">
                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                          <span style="font-family:var(--font-mono);font-size:0.75rem;color:var(--text-muted);">#${idx + 1}</span>
                           <strong style="overflow-wrap:break-word;word-break:normal;">${esc(tr.title)}</strong>
                           ${tr.is_active ? `<span class="status-badge status-publik">★ ${L('LAGU AKTIF', 'ACTIVE TRACK')}</span>` : ''}
                         </div>
                         <small style="color:var(--text-muted);display:block;overflow-wrap:break-word;">${esc(tr.artist || 'Pustaka Jaringan')}</small>
                       </div>
-                      <div style="display:flex;gap:6px;flex-wrap:wrap;max-width:100%;">
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;max-width:100%;">
+                        <button type="button" class="btn btn-sm btn-outline move-track-btn" data-idx="${idx}" data-dir="up" ${idx === 0 ? 'disabled' : ''} aria-label="${L('Naikkan urutan', 'Move up')}" title="${L('Naikkan urutan', 'Move up')}">↑</button>
+                        <button type="button" class="btn btn-sm btn-outline move-track-btn" data-idx="${idx}" data-dir="down" ${idx === tracks.length - 1 ? 'disabled' : ''} aria-label="${L('Turunkan urutan', 'Move down')}" title="${L('Turunkan urutan', 'Move down')}">↓</button>
                         ${!tr.is_active ? `<button type="button" class="btn btn-sm btn-primary activate-track-btn" data-id="${tr.id}">${L('Putar untuk User', 'Set Active')}</button>` : ''}
                         <button type="button" class="btn btn-danger btn-sm del-track-btn" data-id="${tr.id}" data-title="${esc(tr.title)}">${L('Hapus', 'Delete')}</button>
                       </div>
@@ -5469,6 +5472,25 @@ export async function mountAdmin(container, { navigate, showToast }) {
         btn.disabled = false;
         btn.textContent = L('Unggah Lagu', 'Upload Track');
       }
+    });
+
+    host.querySelectorAll('.move-track-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const idx = Number(btn.getAttribute('data-idx'));
+        const dir = btn.getAttribute('data-dir');
+        const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= tracks.length) return;
+        const reordered = tracks.slice();
+        [reordered[idx], reordered[targetIdx]] = [reordered[targetIdx], reordered[idx]];
+        try {
+          const res = await api.adminReorderMusic(reordered.map((t) => t.id));
+          showToast(res.message || L('Urutan playlist diperbarui.', 'Playlist order updated.'));
+          if (typeof window.pjRefreshMusic === 'function') window.pjRefreshMusic();
+          renderMusicCmsTab(host);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
     });
 
     host.querySelectorAll('.activate-track-btn').forEach((btn) => {

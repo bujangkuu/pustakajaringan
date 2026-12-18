@@ -184,6 +184,7 @@ export function initSchema() {
       file_path TEXT NOT NULL,
       file_size INTEGER NOT NULL DEFAULT 0,
       is_active INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now'))
     );
 
@@ -277,6 +278,12 @@ export function initSchema() {
   }
   if (!hasColumn('books', 'uploaded_by')) {
     db.exec(`ALTER TABLE books ADD COLUMN uploaded_by TEXT DEFAULT ''`);
+  }
+  if (!hasColumn('music_tracks', 'sort_order')) {
+    db.exec(`ALTER TABLE music_tracks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`);
+    const musicRows = db.prepare('SELECT id FROM music_tracks ORDER BY is_active DESC, id DESC').all();
+    const setMusicOrder = db.prepare('UPDATE music_tracks SET sort_order = ? WHERE id = ?');
+    musicRows.forEach((row, idx) => setMusicOrder.run(idx + 1, row.id));
   }
 
   // Normalize legacy roles ('superadmin' -> 'master', 'admin' -> 'child')

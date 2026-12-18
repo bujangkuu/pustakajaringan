@@ -716,6 +716,8 @@ export const api = {
   adminUpdateMusicSettings: (payload) =>
     request('/api/admin/music/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
   adminActivateMusic: (id) => request(`/api/admin/music/${id}/activate`, { method: 'PATCH' }),
+  adminReorderMusic: (ids) =>
+    request('/api/admin/music/reorder', { method: 'PUT', body: JSON.stringify({ ids }) }),
   adminDeleteMusic: (id) => request(`/api/admin/music/${id}`, { method: 'DELETE' }),
 
   // Collective Activity Gallery (Master & Child, max 10 active)

@@ -1131,7 +1131,7 @@ router.get('/music/current', (_req, res) => {
   const rawMode = getSetting('music_play_mode', 'shuffle');
   const play_mode = ['shuffle', 'sequential', 'single'].includes(rawMode) ? rawMode : 'shuffle';
   const tracks = db
-    .prepare('SELECT id, title, artist, file_path, is_active FROM music_tracks ORDER BY is_active DESC, id DESC')
+    .prepare('SELECT id, title, artist, file_path, is_active FROM music_tracks ORDER BY sort_order ASC, is_active DESC, id DESC')
     .all();
   const track = tracks.find((t) => t.is_active) || tracks[0] || null;
   res.json({ enabled, autoplay, play_mode, track, tracks });

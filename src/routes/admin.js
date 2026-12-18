@@ -2378,7 +2378,7 @@ router.get('/music', requireAdmin, requireMaster, (_req, res) => {
   const autoplay = getSetting('music_autoplay', '0') === '1';
   const rawMode = getSetting('music_play_mode', 'shuffle');
   const play_mode = ['shuffle', 'sequential', 'single'].includes(rawMode) ? rawMode : 'shuffle';
-  const tracks = db.prepare('SELECT * FROM music_tracks ORDER BY is_active DESC, id DESC').all();
+  const tracks = db.prepare('SELECT * FROM music_tracks ORDER BY sort_order ASC, is_active DESC, id DESC').all();
   res.json({ enabled, autoplay, play_mode, tracks });
 });
 
@@ -2399,9 +2399,10 @@ router.post('/music', requireAdmin, requireMaster, handleUpload, (req, res) => {
       db.prepare('UPDATE music_tracks SET is_active = 0').run();
     }
 
+    const nextSortOrder = Number(db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM music_tracks').get()?.n || 1);
     const r = db
-      .prepare('INSERT INTO music_tracks (title, artist, file_path, file_size, is_active) VALUES (?, ?, ?, ?, ?)')
-      .run(title, artist, filePath, audioFile.size || 0, shouldActivate ? 1 : 0);
+      .prepare('INSERT INTO music_tracks (title, artist, file_path, file_size, is_active, sort_order) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(title, artist, filePath, audioFile.size || 0, shouldActivate ? 1 : 0, nextSortOrder);
     const id = Number(r.lastInsertRowid);
     logAudit(req.admin, 'create', 'music', id, title, `Unggah musik latar${shouldActivate ? ' & aktifkan' : ''}`);
     const track = db.prepare('SELECT * FROM music_tracks WHERE id = ?').get(id);
@@ -2452,6 +2453,23 @@ router.patch('/music/settings', requireAdmin, requireMaster, (req, res) => {
     play_mode,
     message: 'Pengaturan pemutaran musik latar berhasil disimpan.',
   });
+});
+
+router.put('/music/reorder', requireAdmin, requireMaster, (req, res) => {
+  const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  const ids = rawIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0);
+  if (ids.length === 0) {
+    return res.status(400).json({ error: 'Daftar urutan lagu tidak valid.' });
+  }
+  const updateOrder = db.prepare('UPDATE music_tracks SET sort_order = ? WHERE id = ?');
+  const applyOrder = db.transaction((orderedIds) => {
+    orderedIds.forEach((id, idx) => {
+      updateOrder.run(idx + 1, id);
+    });
+  });
+  applyOrder(ids);
+  logAudit(req.admin, 'update', 'music', null, 'Urutan Playlist Musik', `Mengatur urutan ${ids.length} lagu`);
+  res.json({ ok: true, message: 'Urutan playlist musik berhasil diperbarui.' });
 });
 
 router.patch('/music/:id/activate', requireAdmin, requireMaster, (req, res) => {
