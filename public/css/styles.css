@@ -6535,8 +6535,8 @@ body {
   flex-wrap: wrap;
 }
 
-/* Compact Header on Tablet & Mobile (< 1024px) */
-@media (max-width: 1220px) {
+/* Compact Header on Tablet & Small Laptop (< 1360px) */
+@media (max-width: 1360px) {
   .topbar-portal-pill span {
     display: none;
   }
@@ -6550,7 +6550,8 @@ body {
     font-size: 0.7rem;
   }
   .topbar-search {
-    max-width: 260px;
+    min-width: 130px;
+    max-width: 240px;
   }
 }
 
@@ -7084,24 +7085,31 @@ body {
 }
 
 /* Responsive Footer & Header Polish across Desktop, Tablet, and Mobile */
-@media (max-width: 1320px) and (min-width: 1024px) {
+@media (max-width: 1360px) and (min-width: 1024px) {
   .topbar-inner {
-    gap: 10px;
+    gap: 8px;
+  }
+  .brand-text {
+    min-width: 0;
   }
   .topbar-search {
-    min-width: 165px;
-    max-width: 240px;
+    flex: 1 1 140px;
+    min-width: 120px;
+    max-width: 220px;
   }
   .topbar-nav a {
     padding: 6px 6px;
-    font-size: 0.7rem;
+    font-size: 0.69rem;
     gap: 4px;
   }
+  .topbar-actions {
+    flex-shrink: 0;
+  }
   .brand-text strong {
-    font-size: 1.1rem;
+    font-size: 1.08rem;
   }
   .brand-text small {
-    font-size: 0.58rem;
+    font-size: 0.56rem;
   }
 }
 
