@@ -231,7 +231,12 @@ async function renderHome() {
     tonightFilm
       ? {
           url: `/film/${tonightFilm.slug}`,
-          cover: tonightFilm.thumbnail_path || '/assets/logo-pustaka-jaringan.jpg',
+          cover:
+            tonightFilm.poster_path ||
+            tonightFilm.thumbnail_path ||
+            (tonightFilm.youtube_id
+              ? `https://img.youtube.com/vi/${tonightFilm.youtube_id}/hqdefault.jpg`
+              : '/assets/logo-pustaka-jaringan.jpg'),
           title: tonightFilm.title,
           meta: tonightFilm.director || L('Film Dokumenter', 'Documentary'),
           isFilm: true,
