@@ -2462,12 +2462,18 @@ router.put('/music/reorder', requireAdmin, requireMaster, (req, res) => {
     return res.status(400).json({ error: 'Daftar urutan lagu tidak valid.' });
   }
   const updateOrder = db.prepare('UPDATE music_tracks SET sort_order = ? WHERE id = ?');
-  const applyOrder = db.transaction((orderedIds) => {
-    orderedIds.forEach((id, idx) => {
+  db.exec('BEGIN');
+  try {
+    ids.forEach((id, idx) => {
       updateOrder.run(idx + 1, id);
     });
-  });
-  applyOrder(ids);
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {}
+    return res.status(500).json({ error: 'Gagal menyimpan urutan playlist.' });
+  }
   logAudit(req.admin, 'update', 'music', null, 'Urutan Playlist Musik', `Mengatur urutan ${ids.length} lagu`);
   res.json({ ok: true, message: 'Urutan playlist musik berhasil diperbarui.' });
 });

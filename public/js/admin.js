@@ -5399,10 +5399,11 @@ export async function mountAdmin(container, { navigate, showToast }) {
                 : tracks
                     .map(
                       (tr, idx) => `
-                  <div class="collective-control-row" style="flex-direction:column;align-items:stretch;gap:10px;min-width:0;max-width:100%;">
+                  <div class="collective-control-row music-track-row" draggable="true" data-id="${tr.id}" data-idx="${idx}" style="flex-direction:column;align-items:stretch;gap:10px;min-width:0;max-width:100%;transition:transform 120ms ease,border-color 120ms ease,opacity 120ms ease;">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;max-width:100%;">
                       <div style="min-width:0;flex:1 1 180px;overflow-wrap:break-word;">
                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                          <span class="music-drag-handle" title="${L('Seret untuk mengubah urutan', 'Drag to reorder')}" style="cursor:grab;user-select:none;font-size:1rem;line-height:1;color:var(--text-muted);padding:2px 4px;border:1px dashed var(--border);border-radius:4px;">⋮⋮</span>
                           <span style="font-family:var(--font-mono);font-size:0.75rem;color:var(--text-muted);">#${idx + 1}</span>
                           <strong style="overflow-wrap:break-word;word-break:normal;">${esc(tr.title)}</strong>
                           ${tr.is_active ? `<span class="status-badge status-publik">★ ${L('LAGU AKTIF', 'ACTIVE TRACK')}</span>` : ''}
@@ -5474,22 +5475,68 @@ export async function mountAdmin(container, { navigate, showToast }) {
       }
     });
 
+    const persistMusicOrder = async (reorderedTracks) => {
+      try {
+        const res = await api.adminReorderMusic(reorderedTracks.map((t) => t.id));
+        showToast(res.message || L('Urutan playlist diperbarui.', 'Playlist order updated.'));
+        if (typeof window.pjRefreshMusic === 'function') window.pjRefreshMusic();
+        renderMusicCmsTab(host);
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+
     host.querySelectorAll('.move-track-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => {
         const idx = Number(btn.getAttribute('data-idx'));
         const dir = btn.getAttribute('data-dir');
         const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
         if (targetIdx < 0 || targetIdx >= tracks.length) return;
         const reordered = tracks.slice();
         [reordered[idx], reordered[targetIdx]] = [reordered[targetIdx], reordered[idx]];
-        try {
-          const res = await api.adminReorderMusic(reordered.map((t) => t.id));
-          showToast(res.message || L('Urutan playlist diperbarui.', 'Playlist order updated.'));
-          if (typeof window.pjRefreshMusic === 'function') window.pjRefreshMusic();
-          renderMusicCmsTab(host);
-        } catch (err) {
-          showToast(err.message);
+        persistMusicOrder(reordered);
+      });
+    });
+
+    let draggedIdx = -1;
+    host.querySelectorAll('.music-track-row').forEach((row) => {
+      row.addEventListener('dragstart', (e) => {
+        if (e.target && e.target.tagName === 'AUDIO') {
+          e.preventDefault();
+          return;
         }
+        draggedIdx = Number(row.getAttribute('data-idx'));
+        row.style.opacity = '0.5';
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', String(draggedIdx));
+        }
+      });
+      row.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        row.style.borderColor = '#C94F36';
+      });
+      row.addEventListener('dragleave', () => {
+        row.style.borderColor = '';
+      });
+      row.addEventListener('drop', (e) => {
+        e.preventDefault();
+        row.style.borderColor = '';
+        const dropIdx = Number(row.getAttribute('data-idx'));
+        if (draggedIdx < 0 || dropIdx < 0 || draggedIdx === dropIdx) return;
+        const reordered = tracks.slice();
+        const [moved] = reordered.splice(draggedIdx, 1);
+        reordered.splice(dropIdx, 0, moved);
+        draggedIdx = -1;
+        persistMusicOrder(reordered);
+      });
+      row.addEventListener('dragend', () => {
+        draggedIdx = -1;
+        host.querySelectorAll('.music-track-row').forEach((r) => {
+          r.style.opacity = '';
+          r.style.borderColor = '';
+        });
       });
     });
 
