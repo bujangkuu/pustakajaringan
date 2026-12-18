@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, mountZineErrorAlert } from './api.js';
 import { getLang } from './i18n.js';
 import { applySiteBranding } from './app.js';
 import { attachImageEditors } from './imageEditor.js';
@@ -4888,7 +4888,11 @@ export async function mountAdmin(container, { navigate, showToast }) {
     try {
       data = await api.adminGetCollectiveControl();
     } catch (err) {
-      host.innerHTML = `<div class="panel-card"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+      mountZineErrorAlert(host, {
+        error: err,
+        compact: true,
+        onRetry: () => renderCollectiveControlTab(host),
+      });
       return;
     }
 
@@ -5081,7 +5085,11 @@ export async function mountAdmin(container, { navigate, showToast }) {
     try {
       data = await api.adminGetDonations();
     } catch (err) {
-      host.innerHTML = `<div class="panel-card"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+      mountZineErrorAlert(host, {
+        error: err,
+        compact: true,
+        onRetry: () => renderDonateCmsTab(host),
+      });
       return;
     }
 
@@ -5296,7 +5304,11 @@ export async function mountAdmin(container, { navigate, showToast }) {
     try {
       data = await api.adminGetMusic();
     } catch (err) {
-      host.innerHTML = `<div class="panel-card"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+      mountZineErrorAlert(host, {
+        error: err,
+        compact: true,
+        onRetry: () => renderMusicCmsTab(host),
+      });
       return;
     }
 
@@ -5501,7 +5513,11 @@ export async function mountAdmin(container, { navigate, showToast }) {
     try {
       data = await api.adminGetGallery(isMaster() ? state.galleryAdminId : '');
     } catch (err) {
-      host.innerHTML = `<div class="panel-card"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+      mountZineErrorAlert(host, {
+        error: err,
+        compact: true,
+        onRetry: () => renderGalleryCmsTab(host),
+      });
       return;
     }
 
@@ -5914,7 +5930,11 @@ export async function mountAdmin(container, { navigate, showToast }) {
       await loadCmsData();
       renderDashboard();
     } catch (err) {
-      container.innerHTML = `<div class="container" style="padding-top:32px;"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+      mountZineErrorAlert(container, {
+        error: err,
+        wrapContainer: true,
+        onRetry: () => init(),
+      });
     }
   }
 

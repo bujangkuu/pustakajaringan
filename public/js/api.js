@@ -208,6 +208,151 @@ if (typeof window !== 'undefined') {
   window.pjLoading = { show: showGlobalLoading, update: updateGlobalLoading };
 }
 
+// =========================================================================
+// Reusable Editorial Zine Error Alert Component (ZineErrorAlert)
+// =========================================================================
+function escErrorText(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function splitErrorMessage(rawMessage, en) {
+  const raw = String(rawMessage || '').trim();
+  if (!raw) {
+    return {
+      title: en ? 'Unable to reach the server' : 'Gagal terhubung ke server',
+      desc: en ? 'Please try again or check your internet connection.' : 'Silakan coba lagi atau periksa jaringan Anda.',
+    };
+  }
+  const idx = raw.indexOf('. ');
+  if (idx > 8 && idx < 90) {
+    return {
+      title: raw.slice(0, idx).trim(),
+      desc: raw.slice(idx + 2).trim(),
+    };
+  }
+  return {
+    title: raw,
+    desc: en ? 'Please try again or check your internet connection.' : 'Silakan coba lagi atau periksa jaringan Anda.',
+  };
+}
+
+export function mountZineErrorAlert(targetEl, options = {}) {
+  if (!targetEl) return null;
+  const en = isEnLang();
+  const {
+    error = null,
+    title = '',
+    desc = '',
+    badge = '',
+    compact = false,
+    dismissible = true,
+    onRetry = null,
+    wrapContainer = false,
+  } = options;
+
+  const parsed = splitErrorMessage(error?.message || error || title, en);
+  const finalTitle = title || parsed.title;
+  const finalDesc = desc || parsed.desc;
+  const isConn =
+    error?.isNetworkError ||
+    /timeout|koneksi|jaringan|server|fetch|network/i.test(finalTitle);
+  const badgeLabel =
+    badge ||
+    (isConn
+      ? en
+        ? 'PUSTAKA JARINGAN • CONNECTION ISSUE'
+        : 'PUSTAKA JARINGAN • GANGGUAN KONEKSI'
+      : en
+      ? 'PUSTAKA JARINGAN • NOTICE'
+      : 'PUSTAKA JARINGAN • PERHATIAN');
+
+  const cardHtml = `
+    <div class="pj-zine-error ${compact ? 'is-compact' : ''}" role="alert" aria-live="assertive">
+      ${
+        dismissible
+          ? `<button type="button" class="pj-zine-error-close" aria-label="${en ? 'Close notice' : 'Tutup peringatan'}">×</button>`
+          : ''
+      }
+      <div class="pj-zine-error-inner">
+        <div class="pj-zine-error-emblem" aria-hidden="true">
+          <img src="/assets/favicon-512.png" alt="" loading="lazy">
+        </div>
+        <div class="pj-zine-error-body">
+          <span class="pj-zine-error-badge">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span>${escErrorText(badgeLabel)}</span>
+          </span>
+          <h3 class="pj-zine-error-title">${escErrorText(finalTitle)}</h3>
+          ${finalDesc ? `<p class="pj-zine-error-desc">${escErrorText(finalDesc)}</p>` : ''}
+        </div>
+        ${
+          typeof onRetry === 'function'
+            ? `<div class="pj-zine-error-actions">
+                <button type="button" class="pj-zine-retry-btn">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                  <span>${en ? 'TRY AGAIN' : 'COBA LAGI'}</span>
+                </button>
+              </div>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+
+  targetEl.innerHTML = wrapContainer
+    ? `<div class="container" style="padding-top:32px;padding-bottom:32px;">${cardHtml}</div>`
+    : cardHtml;
+
+  const alertCard = targetEl.querySelector('.pj-zine-error');
+  if (!alertCard) return null;
+
+  let gsapCtx = null;
+  if (window.gsap && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    gsapCtx = window.gsap.context(() => {
+      window.gsap.fromTo(
+        alertCard,
+        { opacity: 0, y: -8 },
+        { opacity: 1, y: 0, duration: 0.24, ease: 'power2.out', clearProps: 'transform,opacity' }
+      );
+    }, alertCard);
+  }
+
+  const cleanup = () => {
+    if (gsapCtx) {
+      try { gsapCtx.revert(); } catch {}
+      gsapCtx = null;
+    }
+  };
+
+  alertCard.querySelector('.pj-zine-error-close')?.addEventListener('click', () => {
+    cleanup();
+    alertCard.remove();
+  });
+
+  const retryBtn = alertCard.querySelector('.pj-zine-retry-btn');
+  if (retryBtn && typeof onRetry === 'function') {
+    retryBtn.addEventListener('click', async () => {
+      if (window.gsap && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        window.gsap.fromTo(retryBtn, { scale: 0.96 }, { scale: 1, duration: 0.16, ease: 'power2.out' });
+      }
+      retryBtn.disabled = true;
+      cleanup();
+      await onRetry();
+    });
+  }
+
+  return alertCard;
+}
+
+if (typeof window !== 'undefined') {
+  window.pjErrorAlert = { mount: mountZineErrorAlert };
+}
+
 function buildHttpError(status, data) {
   let fallbackMsg = `Permintaan gagal (${status})`;
   if (status === 413) {

@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, mountZineErrorAlert } from './api.js';
 import { applyStaticI18n, getLang, setLang, t } from './i18n.js';
 import {
   getAllReadingProgress,
@@ -2963,11 +2963,12 @@ async function route() {
     }
     animatePageCards(main);
   } catch (err) {
-    main.innerHTML = `
-      <div class="container" style="padding-top:40px;">
-        <div class="alert-box alert-error">Terjadi kesalahan memuat halaman: ${esc(err.message)}</div>
-      </div>
-    `;
+    mountZineErrorAlert(main, {
+      error: err,
+      wrapContainer: true,
+      dismissible: true,
+      onRetry: () => renderRoute(),
+    });
   }
 }
 
@@ -3434,7 +3435,12 @@ async function renderDonate() {
   try {
     data = await api.getDonations();
   } catch (err) {
-    main.innerHTML = `<div class="container" style="padding-top:32px;"><div class="alert-box alert-error">${esc(err.message)}</div></div>`;
+    mountZineErrorAlert(main, {
+      error: err,
+      wrapContainer: true,
+      dismissible: true,
+      onRetry: () => renderDonate(),
+    });
     return;
   }
 

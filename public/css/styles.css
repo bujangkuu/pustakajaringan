@@ -1551,6 +1551,241 @@ body.reader-active .main-content {
   background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
+/* Editorial Zine Connection / Server Error Banner (ZineErrorAlert) */
+.pj-zine-error {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: #FAF7F2;
+  color: #1F1E1C;
+  border: 2px solid #1F1E1C;
+  box-shadow: 4px 4px 0px #1F1E1C;
+  border-radius: 8px;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+}
+
+.pj-zine-error::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border: 1px solid rgba(201, 79, 54, 0.45);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+[data-theme='dark'] .pj-zine-error {
+  background: #221F1C;
+  color: #F2ECE1;
+  border-color: #3D3731;
+  box-shadow: 4px 4px 0px #0D0C0B;
+}
+
+[data-theme='dark'] .pj-zine-error::before {
+  border-color: rgba(221, 161, 66, 0.35);
+}
+
+.pj-zine-error.is-compact {
+  padding: 12px 14px;
+  box-shadow: 3px 3px 0px #1F1E1C;
+}
+
+[data-theme='dark'] .pj-zine-error.is-compact {
+  box-shadow: 3px 3px 0px #0D0C0B;
+}
+
+.pj-zine-error-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid #1F1E1C;
+  border-radius: 3px;
+  background: #F4EFE6;
+  color: #1F1E1C;
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+[data-theme='dark'] .pj-zine-error-close {
+  border-color: #3D3731;
+  background: #171513;
+  color: #F2ECE1;
+}
+
+.pj-zine-error-close:hover {
+  background: #C94F36;
+  color: #FAF7F2;
+}
+
+.pj-zine-error-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  max-width: 100%;
+  padding-right: 20px;
+}
+
+.pj-zine-error-emblem {
+  width: 74px;
+  height: 74px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #F4EFE6;
+  border: 1.5px solid #1F1E1C;
+  padding: 3px;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+[data-theme='dark'] .pj-zine-error-emblem {
+  border-color: #3D3731;
+}
+
+.pj-zine-error.is-compact .pj-zine-error-emblem {
+  width: 48px;
+  height: 48px;
+}
+
+.pj-zine-error-emblem img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.pj-zine-error-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.pj-zine-error-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  border: 1.5px solid #C94F36;
+  background: #F9ECE8;
+  color: #B43E27;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  max-width: 100%;
+}
+
+[data-theme='dark'] .pj-zine-error-badge {
+  border-color: #C94F36;
+  background: rgba(201, 79, 54, 0.16);
+  color: #DDA142;
+}
+
+.pj-zine-error-title {
+  margin: 0 0 3px;
+  font-family: var(--font-serif);
+  font-size: 1.18rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #1F1E1C;
+  overflow-wrap: break-word;
+}
+
+.pj-zine-error.is-compact .pj-zine-error-title {
+  font-size: 0.96rem;
+}
+
+[data-theme='dark'] .pj-zine-error-title {
+  color: #F2ECE1;
+}
+
+.pj-zine-error-desc {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  overflow-wrap: break-word;
+}
+
+.pj-zine-error-actions {
+  flex-shrink: 0;
+}
+
+.pj-zine-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 18px;
+  border: 1.5px solid #1F1E1C;
+  border-radius: 4px;
+  background: #C94F36;
+  color: #FAF7F2;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 3px 3px 0px #1F1E1C;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease, background 120ms ease;
+}
+
+[data-theme='dark'] .pj-zine-retry-btn {
+  border-color: #3D3731;
+  box-shadow: 3px 3px 0px #0D0C0B;
+}
+
+.pj-zine-retry-btn:hover:not(:disabled) {
+  background: #B43E27;
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #1F1E1C;
+}
+
+.pj-zine-retry-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+@media (max-width: 640px) {
+  .pj-zine-error {
+    padding: 14px;
+  }
+  .pj-zine-error-inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding-right: 0;
+  }
+  .pj-zine-error-emblem {
+    width: 52px;
+    height: 52px;
+  }
+  .pj-zine-error-actions {
+    width: 100%;
+  }
+  .pj-zine-retry-btn {
+    width: 100%;
+  }
+}
+
 .alert-success {
   border-color: var(--success);
   color: var(--success);
@@ -1905,15 +2140,19 @@ body.fb-overlay-open {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 18px;
+  gap: 10px 12px;
+  padding: 10px 16px;
   flex-wrap: wrap;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .fb-topbar-left {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1 1 170px;
   min-width: 0;
   max-width: 280px;
 }
@@ -1931,6 +2170,8 @@ body.fb-overlay-open {
 }
 
 .fb-topbar-title {
+  flex: 1;
+  min-width: 0;
   font-family: var(--font-serif);
   font-size: 0.96rem;
   font-weight: 600;
@@ -1948,12 +2189,16 @@ body.fb-overlay-open {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 12px;
-  border-radius: 999px;
+  padding: 5px 10px;
+  border-radius: 18px;
   background: rgba(24, 21, 19, 0.84);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   flex-wrap: wrap;
   justify-content: center;
 }
@@ -1965,6 +2210,14 @@ body.fb-overlay-open {
 .fb-goto-pill {
   position: relative;
   z-index: 10;
+  flex-shrink: 0;
+}
+
+.fb-autoplay-group {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  position: relative;
 }
 
 .fb-tool-btn {
@@ -1972,6 +2225,7 @@ body.fb-overlay-open {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   min-width: 36px;
   height: 36px;
   padding: 0 6px;
