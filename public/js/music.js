@@ -63,16 +63,18 @@ function setUserMutedPref(val) {
 
 function getUserMinimizedPref() {
   try {
-    return sessionStorage.getItem(MINIMIZED_STORAGE_KEY) === '1';
+    const saved = sessionStorage.getItem(MINIMIZED_STORAGE_KEY);
+    if (saved === '1') return true;
+    if (saved === '0') return false;
+    return typeof window !== 'undefined' && window.innerWidth < 768;
   } catch {
-    return false;
+    return typeof window !== 'undefined' && window.innerWidth < 768;
   }
 }
 
 function setUserMinimizedPref(val) {
   try {
-    if (val) sessionStorage.setItem(MINIMIZED_STORAGE_KEY, '1');
-    else sessionStorage.removeItem(MINIMIZED_STORAGE_KEY);
+    sessionStorage.setItem(MINIMIZED_STORAGE_KEY, val ? '1' : '0');
   } catch {}
 }
 
@@ -231,6 +233,12 @@ function bindHostClick(host) {
       return;
     }
 
+    if (getUserMinimizedPref() && !e.target?.closest?.('#pj-music-toggle-btn')) {
+      setUserMinimizedPref(false);
+      renderWidget();
+      return;
+    }
+
     const muteBtn = e.target?.closest?.('#pj-music-mute-btn');
     if (muteBtn) {
       const audio = ensureAudio();
@@ -268,6 +276,7 @@ function renderWidget() {
   if (!musicEnabled || !activeTrack || !activeTrack.file_path) {
     host.classList.add('hidden');
     host.innerHTML = '';
+    document.body.classList.remove('pj-music-expanded');
     if (animCtx) {
       try {
         animCtx.revert();
@@ -284,6 +293,7 @@ function renderWidget() {
   const wasHidden = host.classList.contains('hidden');
   host.classList.remove('hidden');
   host.classList.toggle('is-minimized', isMinimized);
+  document.body.classList.toggle('pj-music-expanded', !isMinimized);
 
   let tagLabel;
   if (isPlaying) {

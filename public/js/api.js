@@ -1,7 +1,7 @@
 // =========================================================================
 // Global Editorial Zine Loading / Upload Progress Modal (ZineServerLoadingModal)
 // =========================================================================
-const SILENT_ENDPOINTS = ['/read', '/watch', '/share', '/view', '/api/music/current'];
+const SILENT_ENDPOINTS = ['/read', '/watch', '/share', '/view', '/api/music/current', '/api/pustakawan/chat'];
 let activeLoadingCount = 0;
 let slowHintTimer = null;
 let loadingEls = null;
@@ -592,6 +592,8 @@ export const api = {
   viewSketch: (slugOrId) => request(`/api/sketches/${encodeURIComponent(slugOrId)}/view`, { method: 'POST' }),
   getDonations: () => request('/api/donations'),
   getCurrentMusic: () => request('/api/music/current'),
+  pustakawanChat: (payload) =>
+    request('/api/pustakawan/chat', { method: 'POST', body: JSON.stringify(payload), timeoutMs: 15000 }),
 
   // Admin Auth & Self Security
   adminMe: () => request('/api/admin/me'),

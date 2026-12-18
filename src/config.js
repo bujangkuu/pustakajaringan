@@ -134,4 +134,6 @@ export const CONFIG = {
   SESSION_TTL_MS: 1000 * 60 * 60 * 24 * 7, // 7 days
   COOKIE_NAME: 'abt_session',
   NODE_ENV: process.env.NODE_ENV || 'development',
+  GEMINI_API_KEY: String(process.env.GEMINI_API_KEY || '').trim(),
+  GEMINI_MODEL: String(process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
 };

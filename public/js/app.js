@@ -17,6 +17,7 @@ import { cleanupFilmPlayer, renderFilmCard, renderFilmCatalog, renderFilmDetail,
 import { mountAdmin } from './admin.js';
 import { animateHomeHero, animatePageCards, cleanupMotion, initFooterMascot, initScrollProgressBar } from './motion.js';
 import { initBackgroundMusic } from './music.js';
+import { initPustakawanChat } from './pustakawan.js';
 
 const main = document.getElementById('main-content');
 
@@ -181,10 +182,11 @@ async function renderHome() {
 
   main.innerHTML = `<div class="container" style="padding:40px 20px;color:var(--text-muted);">Memuat katalog arsip...</div>`;
 
-  const [summary, catRes, booksRes] = await Promise.all([
+  const [summary, catRes, booksRes, filmsRes] = await Promise.all([
     api.getSummary(),
     api.getCategories('book'),
     api.getBooks({ sort, category, page, limit: 12 }),
+    api.getFilms({ sort: 'popular', limit: 2 }).catch(() => ({ films: [] })),
   ]);
 
   const progressList = getAllReadingProgress();
@@ -198,19 +200,47 @@ async function renderHome() {
     ? rawEyebrow
     : `${rawEyebrow} • ${L('AKSES TERBUKA', 'OPEN ACCESS')}`;
   const heroSub = L('ARSIP DIGITAL & KOLEKTIF LITERASI', 'DIGITAL ARCHIVE & LITERACY COLLECTIVE');
-  const heroLead =
-    !isEn && b.hero_lead
-      ? b.hero_lead
-      : L(
-          'Buku, Zine, & Film Dokumenter Independen — Terbuka & Gratis untuk Semua.',
-          'Books, Zines, & Independent Documentary Films — Open & Free for Everyone.'
-        );
+  const heroTitle = L('Semua arsip\nyang kamu cari.', 'Every archive\nyou are looking for.');
   const heroDesc = L(
-    'Arsip bersama yang dirawat mandiri oleh jejaring perpustakaan jalanan, taman baca swadaya, dan kolektif dokumenter akar rumput dari berbagai kota.',
-    'A shared archive independently maintained by street library networks, grassroots reading rooms, and independent documentary collectives across cities.'
+    'Buku, zine, dan sinema dokumenter independen yang dirawat mandiri oleh perpustakaan jalanan, taman baca, dan kolektif akar rumput.',
+    'Books, zines, and independent documentary cinema independently maintained by street libraries, reading rooms, and grassroots collectives.'
   );
   const heroBannerSrc = b.hero_banner || '/assets/logo-pustaka-jaringan.jpg';
   const isDefaultPjLogo = !b.hero_banner || heroBannerSrc.includes('logo-pustaka-jaringan');
+
+  const featuredBook = (booksRes.books || [])[0] || null;
+  const tonightBook = (booksRes.books || [])[1] || featuredBook;
+  const tonightFilm = (filmsRes.films || [])[0] || null;
+  const tonightFallbackBook = (booksRes.books || [])[2] || null;
+  const tonightItems = [
+    tonightBook
+      ? {
+          url: `/buku/${tonightBook.slug}`,
+          cover: tonightBook.cover_path || '/assets/logo-pustaka-jaringan.jpg',
+          title: tonightBook.title,
+          meta: tonightBook.author || L('Arsip Buku', 'Book Archive'),
+          isFilm: false,
+        }
+      : null,
+    tonightFilm
+      ? {
+          url: `/film/${tonightFilm.slug}`,
+          cover: tonightFilm.thumbnail_path || '/assets/logo-pustaka-jaringan.jpg',
+          title: tonightFilm.title,
+          meta: tonightFilm.director || L('Film Dokumenter', 'Documentary'),
+          isFilm: true,
+        }
+      : tonightFallbackBook
+        ? {
+            url: `/buku/${tonightFallbackBook.slug}`,
+            cover: tonightFallbackBook.cover_path || '/assets/logo-pustaka-jaringan.jpg',
+            title: tonightFallbackBook.title,
+            meta: tonightFallbackBook.author || L('Arsip Zine', 'Zine Archive'),
+            isFilm: false,
+          }
+        : null,
+  ].filter(Boolean);
+  const totalArchiveCount = Number(summary.total_books || 0) + Number(summary.total_films || 0);
 
   const VISIBLE_LIMIT = 15;
   const allBookCats = catRes.categories || [];
@@ -228,28 +258,52 @@ async function renderHome() {
       <div class="container">
         <div class="pj-hero-grid">
           <div class="pj-hero-copy">
-            <span class="pj-hero-eyebrow"><span aria-hidden="true">★</span> ${esc(heroEyebrow)} <span aria-hidden="true">★</span></span>
-            <h1 class="pj-hero-display">${esc(siteName)}</h1>
-            <div class="pj-hero-sub-row">
-              <span class="pj-hero-sub-bar">${esc(heroSub)}</span>
-              <svg class="pj-hero-sub-flourish" width="54" height="18" viewBox="0 0 54 18" fill="none" aria-hidden="true">
-                <path d="M2 10c9 0 12-6 19-6 5 0 7 4 13 4 4 0 8-3 14-3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                <path d="M18 11c2 3 5 4 8 2-1-2-4-3-8-2z" fill="currentColor" opacity="0.85"/>
-                <path d="M36 9c3-3 6-4 9-1-2 2-5 3-9 1z" fill="currentColor" opacity="0.85"/>
-                <circle cx="51" cy="5.5" r="1.4" fill="currentColor"/>
-              </svg>
+            <div class="pj-hero-banners">
+              <a href="#catalog-section" class="pj-hero-pill" id="hero-pill-new">
+                <span class="pj-pill-badge is-olive">${L('BARU', 'NEW')}</span>
+                <span class="pj-pill-text">${L('Arsip Zine & Film Independen Terbaru', 'Latest Independent Zines & Films')}</span>
+                <span class="pj-pill-arrow" aria-hidden="true">→</span>
+              </a>
+              <a href="/about" data-link class="pj-hero-pill">
+                <span class="pj-pill-badge is-terra">${L('TERBUKA', 'OPEN')}</span>
+                <span class="pj-pill-text">${L('Akses gratis tanpa akun, tanpa iklan', 'Free access, no account, no ads')}</span>
+                <span class="pj-pill-star" aria-hidden="true">★</span>
+              </a>
             </div>
-            <p class="pj-hero-lead">${esc(heroLead)}</p>
+
+            <span class="pj-hero-eyebrow">${esc(heroSub)}</span>
+            <h1 class="pj-hero-display pj-hero-display--editorial">${esc(heroTitle).replace(/\n/g, '<br>')}</h1>
             <p class="pj-hero-desc">${esc(heroDesc)}</p>
 
-            <div class="pj-hero-ctas">
-              <button type="button" class="btn btn-primary pj-hero-cta-btn" id="hero-cta-books">
+            <form class="pj-hero-ai-box" id="hero-ai-form">
+              <input
+                type="text"
+                id="hero-ai-input"
+                class="pj-hero-ai-input"
+                maxlength="400"
+                autocomplete="off"
+                placeholder="${L('Cari buku, zine, film, atau suasana hatimu...', 'Search books, zines, films, or your mood...')}"
+              >
+              <div class="pj-hero-ai-bottom">
+                <button type="button" class="pj-hero-ai-mic" id="hero-ai-mic" aria-label="${L('Bicara dengan Fatima', 'Speak to Fatima')}" title="${L('Input suara', 'Voice input')}">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                    <line x1="12" y1="19" x2="12" y2="22"/>
+                  </svg>
+                </button>
+                <button type="submit" class="pj-hero-ai-submit" id="hero-ai-submit">
+                  ${L('Tanya Fatima', 'Ask Fatima')} <span aria-hidden="true">→</span>
+                </button>
+              </div>
+            </form>
+
+            <div class="pj-hero-ctas pj-hero-ctas--compact">
+              <button type="button" class="btn btn-outline btn-sm pj-hero-cta-btn" id="hero-cta-books">
                 <span>${L('Jelajahi Buku', 'Explore Books')}</span>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
               </button>
-              <a href="/film" data-link class="btn pj-btn-cinema pj-hero-cta-btn">
+              <a href="/film" data-link class="btn btn-outline btn-sm pj-hero-cta-btn">
                 <span>${L('Tonton Film', 'Watch Films')}</span>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor"/></svg>
               </a>
             </div>
 
@@ -526,6 +580,90 @@ async function renderHome() {
       </div>
     </section>
 
+    ${
+      featuredBook || tonightItems.length > 0
+        ? `
+      <section class="container pj-curated-home">
+        ${
+          featuredBook
+            ? `
+          <div class="pj-spotlight-section">
+            <h2 class="pj-curated-heading">${L('Buku Pilihan Hari Ini', "Today's Featured Pick")}</h2>
+            <article class="pj-spotlight-card">
+              <div class="pj-spotlight-main">
+                <div class="pj-spotlight-copy">
+                  <span class="pj-spotlight-eyebrow">${L('SOROTAN', 'SPOTLIGHT')} • ${esc((featuredBook.category_name || 'ZINE').toUpperCase())}</span>
+                  <h3 class="pj-spotlight-title">
+                    <a href="/buku/${esc(featuredBook.slug)}" data-link>${esc(featuredBook.title)}</a>
+                  </h3>
+                  <p class="pj-spotlight-meta">
+                    ${esc(featuredBook.author || L('Kolektif Pustaka Jaringan', 'Pustaka Jaringan Collective'))}${featuredBook.page_count ? ` • ${featuredBook.page_count} ${L('hlm', 'pp')}` : ''}${featuredBook.year ? ` • ${featuredBook.year}` : ''}
+                  </p>
+                </div>
+                <a href="/buku/${esc(featuredBook.slug)}" data-link class="pj-spotlight-cover" aria-label="${esc(featuredBook.title)}">
+                  <img src="${esc(featuredBook.cover_path || '/assets/logo-pustaka-jaringan.jpg')}" alt="${esc(featuredBook.title)}" loading="lazy">
+                </a>
+              </div>
+              <div class="pj-spotlight-actions">
+                <a href="/baca/${esc(featuredBook.slug)}" data-link class="pj-spotlight-pill">${L('Baca Flipbook', 'Read Flipbook')}</a>
+                <a href="/buku/${esc(featuredBook.slug)}" data-link class="pj-spotlight-pill">${L('Dengarkan', 'Details')}</a>
+                ${featuredBook.pdf_path ? `<a href="/api/books/${encodeURIComponent(featuredBook.id)}/download" class="pj-spotlight-pill" download>PDF</a>` : ''}
+              </div>
+              ${
+                featuredBook.category_name || featuredBook.tags
+                  ? `
+                <div class="pj-spotlight-tags">
+                  ${[featuredBook.category_name, ...(String(featuredBook.tags || '').split(',').map((x) => x.trim()).filter(Boolean))]
+                    .filter(Boolean)
+                    .slice(0, 3)
+                    .map((tag) => `<span>#${esc(tag.replace(/\s+/g, ''))}</span>`)
+                    .join(' ')}
+                </div>
+              `
+                  : ''
+              }
+            </article>
+          </div>
+        `
+            : ''
+        }
+
+        ${
+          tonightItems.length > 0
+            ? `
+          <div class="pj-tonight-section">
+            <div class="pj-tonight-head">
+              <h2 class="pj-curated-heading">${L('Rak Malam Ini', "Tonight's Shelf")}</h2>
+              <a href="#catalog-section" class="pj-tonight-all" id="tonight-all-btn">
+                ${L(`Semua ${totalArchiveCount}+ Arsip`, `All ${totalArchiveCount}+ Archives`)} →
+              </a>
+            </div>
+            <div class="pj-tonight-grid">
+              ${tonightItems
+                .map(
+                  (item) => `
+                <a href="${esc(item.url)}" data-link class="pj-tonight-card">
+                  <div class="pj-tonight-thumb ${item.isFilm ? 'is-film' : ''}">
+                    <img src="${esc(item.cover)}" alt="${esc(item.title)}" loading="lazy">
+                  </div>
+                  <div class="pj-tonight-copy">
+                    <strong>${esc(item.title)}</strong>
+                    <span>${esc(item.meta)}</span>
+                  </div>
+                </a>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+        `
+            : ''
+        }
+      </section>
+    `
+        : ''
+    }
+
     <section class="container" id="catalog-section">
       <div class="catalog-toolbar">
         <div class="pill-strip" role="group" aria-label="Filter kategori">
@@ -586,12 +724,63 @@ async function renderHome() {
     </section>
   `;
 
-  document.getElementById('hero-cta-books')?.addEventListener('click', () => {
+  const scrollToCatalog = () => {
     const el = document.getElementById('catalog-section');
     if (el) {
       const topbarH = document.getElementById('topbar')?.offsetHeight || 72;
       const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - topbarH - 16);
       window.scrollTo({ top, behavior: 'smooth' });
+    }
+  };
+
+  document.getElementById('hero-cta-books')?.addEventListener('click', scrollToCatalog);
+  document.getElementById('hero-pill-new')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    scrollToCatalog();
+  });
+  document.getElementById('tonight-all-btn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    scrollToCatalog();
+  });
+
+  document.getElementById('hero-ai-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = document.getElementById('hero-ai-input');
+    const q = (input?.value || '').trim();
+    if (window.pjFatima?.openWithQuery) {
+      window.pjFatima.openWithQuery(q || L('Rekomendasikan bacaan atau film yang menarik untuk hari ini', 'Recommend an interesting read or film for today'));
+    } else if (q) {
+      navigate(`/cari?q=${encodeURIComponent(q)}`);
+    }
+  });
+
+  document.getElementById('hero-ai-mic')?.addEventListener('click', () => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const input = document.getElementById('hero-ai-input');
+    const micBtn = document.getElementById('hero-ai-mic');
+    if (!SpeechRec) {
+      window.pjFatima?.openWithQuery('');
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = isEn ? 'en-US' : 'id-ID';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      micBtn?.classList.add('is-listening');
+      rec.onresult = (ev) => {
+        const transcript = ev.results?.[0]?.[0]?.transcript || '';
+        if (input && transcript) input.value = transcript;
+        if (transcript && window.pjFatima?.openWithQuery) {
+          window.pjFatima.openWithQuery(transcript);
+        }
+      };
+      rec.onend = () => micBtn?.classList.remove('is-listening');
+      rec.onerror = () => micBtn?.classList.remove('is-listening');
+      rec.start();
+    } catch {
+      micBtn?.classList.remove('is-listening');
+      window.pjFatima?.openWithQuery('');
     }
   });
 
@@ -3652,6 +3841,7 @@ updateThemeIcons();
 api.getBranding().then(applySiteBranding).catch(() => {});
 hydrateFooterStats();
 initBackgroundMusic();
+initPustakawanChat();
 
 window.addEventListener('popstate', route);
 route();

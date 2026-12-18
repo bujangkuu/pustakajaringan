@@ -50,7 +50,7 @@ export function initScrollProgressBar() {
     if (topBtn) {
       const path = window.location?.pathname || '/';
       const isFullscreenMedia = /^\/baca\//.test(path) || /\/tonton\/?$/.test(path);
-      const shouldShow = !isFullscreenMedia && scrollable > 80 && pct >= 0.2;
+      const shouldShow = !isFullscreenMedia && scrollable > 80 && window.scrollY > 320;
       topBtn.classList.toggle('is-visible', shouldShow);
       topBtn.setAttribute('aria-hidden', String(!shouldShow));
       topBtn.tabIndex = shouldShow ? 0 : -1;
@@ -80,9 +80,9 @@ export function animateHomeHero(root) {
   if (!gsap) return;
 
   const ctx = gsap.context(() => {
-    // 1. Entrance Stagger (left editorial column + 4 bottom stat cards)
+    // 1. Entrance Stagger (left editorial column + curated cards + 4 bottom stat cards)
     const staggerTargets = root.querySelectorAll(
-      '.pj-hero-eyebrow, .pj-hero-display, .pj-hero-sub-row, .pj-hero-lead, .pj-hero-desc, .pj-hero-ctas, .pj-hero-footnote, .pj-ledger-cell'
+      '.pj-hero-pill, .pj-hero-eyebrow, .pj-hero-display, .pj-hero-sub-row, .pj-hero-lead, .pj-hero-desc, .pj-hero-ai-box, .pj-hero-ctas, .pj-hero-footnote, .pj-ledger-cell, .pj-spotlight-card, .pj-tonight-card'
     );
     if (staggerTargets.length > 0) {
       gsap.from(staggerTargets, {

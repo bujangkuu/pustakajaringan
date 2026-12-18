@@ -13,6 +13,7 @@ import { csrfOriginGuard } from './src/security.js';
 import { buildPageSeo, buildRobotsTxt, buildSitemapXml, escAttr, getPublicOrigin } from './src/seo.js';
 import publicRoutes from './src/routes/public.js';
 import adminRoutes from './src/routes/admin.js';
+import pustakawanRoutes from './src/routes/pustakawan.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -72,6 +73,15 @@ const publicApiLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Terlalu banyak permintaan dari IP Anda. Silakan coba lagi dalam 15 menit.' },
+});
+
+// Dedicated AI Chatbot Rate Limiter (separate from public navigation/catalog API)
+const pustakawanLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: Number(process.env.PUSTAKAWAN_RATE_LIMIT_MAX || (CONFIG.NODE_ENV === 'production' ? 20 : 200)),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Pustakawan Pusjar sedang banyak mengobrol. Tunggu sebentar lalu coba lagi ya.' },
 });
 
 // Serve PDF.js (build + cmaps + standard_fonts) & StPageFlip directly from node_modules
@@ -147,7 +157,9 @@ app.use(
   })
 );
 
-// REST API routes (Public API rate-limited; Admin API protected by CSRF Origin/Referer guard)
+// REST API routes (AI Chatbot has dedicated rate-limiter separate from public navigation; Admin API protected by CSRF Origin/Referer guard)
+app.use('/api/pustakawan', pustakawanLimiter, pustakawanRoutes);
+app.use('/api/fatima', pustakawanLimiter, pustakawanRoutes);
 app.use('/api', publicApiLimiter, publicRoutes);
 app.use('/api/admin', csrfOriginGuard, adminRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint API tidak ditemukan.' }));
