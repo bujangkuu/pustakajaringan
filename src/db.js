@@ -200,6 +200,18 @@ export function initSchema() {
       updated_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS fatima_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      query_text TEXT NOT NULL,
+      mood TEXT DEFAULT '',
+      lang TEXT DEFAULT 'id',
+      mode TEXT NOT NULL DEFAULT 'ai',
+      reason TEXT DEFAULT '',
+      rec_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_fatima_logs_created ON fatima_logs(created_at DESC);
+
     -- Composite Performance Indexes for Catalog, Popular Sort, Collectives & Audit Log
     CREATE INDEX IF NOT EXISTS idx_books_status_created ON books(status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_books_status_views ON books(status, views DESC);

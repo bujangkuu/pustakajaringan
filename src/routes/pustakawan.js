@@ -373,6 +373,45 @@ async function askGemini({ message, lang, mood, history, candidates }) {
   }
 }
 
+function detectPromptInjection(rawText) {
+  const s = String(rawText || '').slice(0, 600);
+  if (!s) return false;
+  const patterns = [
+    /ignore\s+(all\s+|previous\s+|prior\s+|above\s+)?instructions/i,
+    /abaikan\s+(semua\s+)?(aturan|instruksi|perintah)/i,
+    /lupakan\s+(semua\s+)?(aturan|instruksi)/i,
+    /forget\s+(all\s+|your\s+)?instructions/i,
+    /disregard\s+(all\s+|previous\s+)?instructions/i,
+    /\b(jailbreak|dan\s+mode|developer\s+mode|system\s+prompt|new\s+system\s+prompt|override\s+system)\b/i,
+    /(reveal|show|print|bocorkan|tampilkan)\s+(your\s+)?(system\s+)?(prompt|instructions|api[\s_-]?key|env)/i,
+    /\b(process\.env|GEMINI_API_KEY|SESSION_SECRET)\b/i,
+    /(act\s+as|berpura-pura\s+(jadi|sebagai))\s+(a\s+)?(root|admin|hacker|unrestricted)/i,
+    /\bunion\s+select\b|\bdrop\s+table\b|<script\b/i,
+  ];
+  return patterns.some((re) => re.test(s));
+}
+
+function logFatimaQuery({ queryText, mood, lang, mode, reason, recCount }) {
+  try {
+    db.prepare(
+      'INSERT INTO fatima_logs (query_text, mood, lang, mode, reason, rec_count) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(
+      sanitizePlainText(queryText, 240),
+      sanitizePlainText(mood || '', 40),
+      lang === 'en' ? 'en' : 'id',
+      String(mode || 'ai').slice(0, 32),
+      String(reason || '').slice(0, 64),
+      Number(recCount || 0)
+    );
+    // Keep anonymous logs lean (30-day retention)
+    if (Math.random() < 0.05) {
+      db.exec(`DELETE FROM fatima_logs WHERE created_at < datetime('now', '-30 days')`);
+    }
+  } catch {
+    // Non-blocking anonymous log
+  }
+}
+
 router.post('/chat', async (req, res) => {
   const parsed = chatSchema.safeParse(req.body || {});
   if (!parsed.success) {
@@ -383,6 +422,30 @@ router.post('/chat', async (req, res) => {
   const lang = parsed.data.lang;
   const mood = sanitizePlainText(parsed.data.mood || '', 40);
   const history = parsed.data.history || [];
+
+  // Guard: detect prompt injection / system extraction before calling Gemini API
+  const hasInjection =
+    detectPromptInjection(message) || history.some((h) => detectPromptInjection(h?.text || ''));
+  if (hasInjection) {
+    console.log('[FATIMA] mode=fallback reason=prompt_injection');
+    logFatimaQuery({
+      queryText: message,
+      mood,
+      lang,
+      mode: 'blocked_injection',
+      reason: 'prompt_injection',
+      recCount: 0,
+    });
+    return res.json({
+      reply:
+        lang === 'en'
+          ? 'Salam! I’m Fatima, Pustaka Jaringan’s archive assistant. I can only help you explore books, zines, documentary films, and coloring sketches on pusjar.id. Try picking a mood chip or typing a reading topic.'
+          : 'Salam! Aku Fatima, asisten arsip Pustaka Jaringan. Aku hanya bisa membantu mencari buku, zine, film dokumenter, dan sketsa mewarnai di pusjar.id. Silakan pilih chip mood atau ketik topik bacaan yang kamu cari.',
+      recommendations: [],
+      mode: 'fallback',
+      fallbackReason: 'prompt_injection',
+    });
+  }
 
   const { allItems, byKey, bySlug } = loadPublicCatalog();
   const { candidates, hasStrongMatch, resolvedMood } = prefilterCatalog(allItems, message, mood);
@@ -398,6 +461,14 @@ router.post('/chat', async (req, res) => {
       hasStrongMatch,
       resolvedMood,
       fallbackReason: aiResult.reason,
+    });
+    logFatimaQuery({
+      queryText: message,
+      mood,
+      lang,
+      mode: 'fallback',
+      reason: aiResult.reason,
+      recCount: Array.isArray(fallback.recommendations) ? fallback.recommendations.length : 0,
     });
     return res.json(fallback);
   }
@@ -431,6 +502,15 @@ router.post('/chat', async (req, res) => {
     });
     if (groundedRecs.length >= 3) break;
   }
+
+  logFatimaQuery({
+    queryText: message,
+    mood,
+    lang,
+    mode: 'ai',
+    reason: '',
+    recCount: groundedRecs.length,
+  });
 
   res.json({
     reply: sanitizePlainText(aiResult.data.reply, 1000),
